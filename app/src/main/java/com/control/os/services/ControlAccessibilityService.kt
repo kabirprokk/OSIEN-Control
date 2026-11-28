@@ -203,9 +203,9 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
     override fun clickByText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val raw = text.trim()
-        // Strip filler words like "the", "icon", "button", "symbol", "option", "on"
+        // Strip filler words like "the", "icon", "button", "symbol", "option", "bar", "box", "field"
         val cleaned = raw.lowercase()
-            .replace(Regex("\\b(the|a|an|icon|button|symbol|option|tab|item|on|at|in|please)\\b"), " ")
+            .replace(Regex("\\b(the|a|an|icon|button|symbol|option|tab|item|bar|box|field|input|on|at|in|please)\\b"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .ifBlank { raw.lowercase() }
@@ -354,13 +354,31 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
     override fun inputText(text: String, targetHint: String?): Boolean {
         val root = rootInActiveWindow ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
-        val target = focused ?: findEditableNode(root, targetHint) ?: findEditableNode(root, null) ?: return false
+        val target = focused ?: findEditableNode(root, targetHint) ?: findEditableNode(root, null) ?: run {
+            // If no EditText is visible yet, try tapping "Search" / "Message" first to reveal the input box!
+            if (clickByText(targetHint ?: "search")) {
+                Thread.sleep(320L)
+                rootInActiveWindow?.let { r2 ->
+                    r2.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                        ?: findEditableNode(r2, null)
+                }
+            } else null
+        } ?: return false
+
+        val rect = Rect(); target.getBoundsInScreen(rect)
+        ScreenIntelligenceBridge.showPointerCue(rect.centerX(), rect.centerY(), "Typing: ${text.take(20)}", isHandsAction = true)
+
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val setOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        // Automatically trigger keyboard Enter/Search submit on API 30+ so search bars immediately execute!
+        if (Build.VERSION.SDK_INT >= 30) {
+            target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        return setOk
     }
 
     override fun scroll(direction: String): Boolean {

@@ -361,6 +361,34 @@ object AppAutomationToolPack {
             }
         }
 
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "ui.action.in_app_search",
+                name = "Search Inside Active Foreground App",
+                description = "Finds the Search icon or search bar in the currently open app, taps it, types the query, and submits.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                parameters = listOf(ToolParameter("query", ToolParameterType.STRING, "Search query", true)),
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("search in app", "in app search", "find in app")
+            )
+        ) { ctx ->
+            val q = ctx.stringArg("query").trim()
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Searched '$q' in active app.")
+            val delegate = ScreenIntelligenceBridge.accessibilityDelegate
+                ?: return@LambdaControlTool AndroidIntentHelpers.openUrl(ctx.appContext, "https://www.google.com/search?q=${urlEnc(q)}", "Searched Google for '$q'.", false)
+            // 1. Tap Search icon/bar if no editable field is already focused
+            delegate.clickByText("search")
+            kotlinx.coroutines.delay(450L)
+            // 2. Type query & auto-submit via IME_ENTER
+            val typed = delegate.inputText(q, "search")
+            if (typed) {
+                ToolResult.ok("Searched '$q' in current app.", spoken = "Searching for $q.")
+            } else {
+                AndroidIntentHelpers.openUrl(ctx.appContext, "https://www.google.com/search?q=${urlEnc(q)}", "Searched '$q'.", false)
+            }
+        }
+
         // Screen Intelligence & Accessibility UI Automation (22 tools)
         tools += LambdaControlTool(
             ToolMetadata(

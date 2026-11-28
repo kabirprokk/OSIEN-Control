@@ -1,8 +1,8 @@
 {
-  "versionCode": 10,
-  "versionName": "1.9.0",
-  "sha256": "e4b979e95447988e5cc6c474f5562a7dfb8fdf64ce7a8b7811d6cb202fa53de3",
-  "sizeBytes": 19210462,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.9.0/app-debug.apk",
-  "changelog": "Stopped irritating voice ON/OFF beep cycling, added multi-attempt 'Hey Control' wake recovery so wake word works unlimited times, plus 'Close Anything', 'Open New Tab', and smart icon/position clicking."
+  "versionCode": 11,
+  "versionName": "2.0.0",
+  "sha256": "04bbdd867ad22144be22ab73082f32b0349a90c26ed0e28ce079d2bf1aeb78ec",
+  "sizeBytes": 19210458,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v2.0.0/app-debug.apk",
+  "changelog": "CONTROL v2.0.0: Stopped phantom auto-mic loops on startup, fixed multi-step screen chaining ('open YouTube and tap search and write lofi'), context-aware in-app search, and auto IME-Enter submit."
 }

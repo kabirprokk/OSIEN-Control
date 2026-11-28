@@ -30,8 +30,11 @@ class HybridIntentRouter(
     private val planCache = ConcurrentHashMap<String, ExecutionPlan>()
 
     // Pre-compiled regexes for zero-allocation sub-millisecond Tier 0 routing
-    private val rxWakePrefix = Regex("^(?i)(hey\\s+control|ok\\s+control|control)[,\\s:]+")
-    private val rxDecompose = Regex("\\s*(?:,|;|\\band\\s+(?=open|turn|play|remind|set|call|message|send|check|start|mute|enable|disable|search|navigate)|\\bthen\\b)\\s*", RegexOption.IGNORE_CASE)
+    private val rxWakePrefix = Regex("^(?i)(hey\\s+control|ok\\s+control|okay\\s+control|hi\\s+control|control)[,\\s:]+")
+    private val rxDecompose = Regex(
+        "\\s*(?:,|;|\\bthen\\b|\\band\\s+(?:then\\s+)?(?=open|launch|start|close|exit|quit|dismiss|hide|turn|toggle|enable|disable|set|play|pause|stop|next|previous|remind|call|dial|message|send|check|search|find|look|navigate|tap|click|press|select|hit|touch|type|write|enter|input|fill|scroll|swipe|go|back|home|point|show|highlight|skip|wait))\\s*",
+        RegexOption.IGNORE_CASE
+    )
     private val rxFlashOn = Regex("(turn\\s+on|enable|start)\\s+(the\\s+)?(flashlight|torch)")
     private val rxFlashOff = Regex("(turn\\s+off|disable|stop)\\s+(the\\s+)?(flashlight|torch)")
     private val rxBrightness = Regex("brightness\\s+(?:to\\s+)?(\\d{1,3})")
@@ -345,25 +348,30 @@ class HybridIntentRouter(
         }
 
         // On-Screen UI Automation (Tap, Click, Write, Type, Scroll, Back, Home, Screenshot)
-        rxClickUi.find(clause)?.let { m ->
-            return step("ui.action.click_text", mapOf("text" to m.groupValues[1].trim()))
+        if (lower.contains("scroll down") || lower.contains("swipe down") || lower == "go down" || lower == "page down") {
+            return step("ui.action.scroll_down")
         }
-        rxTypeUi.find(clause)?.let { m ->
-            return step("ui.action.input_text", mapOf("text" to m.groupValues[1].trim()))
+        if (lower.contains("scroll up") || lower.contains("swipe up") || lower == "go up" || lower == "page up") {
+            return step("ui.action.scroll_up")
         }
-        if (lower in setOf("scroll down", "swipe down", "go down", "page down")) return step("ui.action.scroll_down")
-        if (lower in setOf("scroll up", "swipe up", "go up", "page up")) return step("ui.action.scroll_up")
-        if (lower in setOf("scroll left", "swipe left")) return step("ui.action.scroll_left")
-        if (lower in setOf("scroll right", "swipe right")) return step("ui.action.scroll_right")
-        if (lower in setOf("go back", "back", "press back", "navigate back")) return step("ui.global.back")
-        if (lower in setOf("go home", "home screen", "press home")) return step("ui.global.home")
-        if (lower in setOf("recent apps", "open recents", "recents", "switch app")) return step("ui.global.recents")
+        if (lower.contains("scroll left") || lower.contains("swipe left")) return step("ui.action.scroll_left")
+        if (lower.contains("scroll right") || lower.contains("swipe right")) return step("ui.action.scroll_right")
+        if (lower in setOf("go back", "back", "press back", "navigate back", "go to previous")) return step("ui.global.back")
+        if (lower in setOf("go home", "home screen", "press home", "go to home")) return step("ui.global.home")
+        if (lower in setOf("recent apps", "open recents", "recents", "switch app", "show recents")) return step("ui.global.recents")
         if (lower.contains("take screenshot") || lower == "screenshot") return step("ui.global.take_screenshot")
         if (lower.contains("lock screen") || lower == "lock phone") return step("ui.global.lock_screen")
-        if (lower.contains("what is on my screen") || lower.contains("read screen") || lower.contains("inspect screen")) {
+        if (lower.contains("what is on my screen") || lower.contains("what's on my screen") || lower.contains("read screen") || lower.contains("inspect screen")) {
             return step("ui.screen.inspect")
         }
         if (lower.contains("close popup") || lower.contains("dismiss popup")) return step("ui.global.dismiss_popup")
+
+        rxTypeUi.find(clause)?.let { m ->
+            return step("ui.action.input_text", mapOf("text" to m.groupValues[1].trim()))
+        }
+        rxClickUi.find(clause)?.let { m ->
+            return step("ui.action.click_text", mapOf("text" to m.groupValues[1].trim()))
+        }
 
         // Direct Smart Multi-App Intents (YouTube, Spotify, Maps, Amazon, Flipkart)
         Regex("^(?:search|play|watch)\\s+(.+?)\\s+(?:on|in)\\s+youtube$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
@@ -389,9 +397,21 @@ class HybridIntentRouter(
             return step("app.launch", mapOf("app" to appName))
         }
 
-        // Web Search
+        // Context-Aware Smart Search (searches INSIDE the active foreground app if one is open, or Google if on home/CONTROL)
         rxWebSearch.find(clause)?.let { m ->
-            return step("web.search.google", mapOf("query" to m.groupValues[1].trim()))
+            val q = m.groupValues[1].trim()
+            val fg = com.control.os.context.ScreenIntelligenceBridge.screenState.value.foregroundPackage.lowercase()
+            return when {
+                fg.contains("youtube") -> step("app.youtube.search", mapOf("query" to q))
+                fg.contains("spotify") -> step("app.spotify.search", mapOf("query" to q))
+                fg.contains("maps") -> step("app.maps.search", mapOf("query" to q))
+                fg.contains("vending") -> step("app.playstore.open", mapOf("query" to q))
+                fg.contains("amazon") -> step("app.amazon.search", mapOf("query" to q))
+                fg.contains("flipkart") -> step("app.flipkart.search", mapOf("query" to q))
+                fg.isNotBlank() && !fg.contains("com.control.os") && !fg.contains("launcher") && !fg.contains("nexuslauncher") && !fg.contains("home") ->
+                    step("ui.action.in_app_search", mapOf("query" to q))
+                else -> step("web.search.google", mapOf("query" to q))
+            }
         }
 
         return null

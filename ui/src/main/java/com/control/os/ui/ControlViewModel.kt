@@ -234,29 +234,47 @@ class ControlController(
 
                         // Strip wake phrase if present ("Hey Control, open WhatsApp" -> "open WhatsApp")
                         val stripped = wakeWordEngine.extractZeroPauseCommand(spokenText)
-                        when {
-                            stripped != null && stripped.isBlank() -> {
-                                // User said bare "Hey Control" -> keep mic open immediately for the command!
-                                onHapticFeedback?.invoke()
-                                if (wasWakeTriggered) onLaunchVoiceOverlay?.invoke()
-                                _uiState.update {
-                                    it.copy(
-                                        assistantState = AssistantState.LISTENING,
-                                        lastSummary = "Listening… speak your command"
-                                    )
+                        if (wasWakeTriggered) {
+                            // CRITICAL FIX: When triggered by background AudioRecord VAD, ONLY activate if the user
+                            // actually spoke "Hey Control" / "Control"! Never execute random ambient room conversation!
+                            when {
+                                stripped == null -> {
+                                    // Ambient speech without wake word -> ignore silently and re-arm standby!
+                                    _uiState.update { it.copy(assistantState = AssistantState.IDLE, liveTranscript = "") }
+                                    rearmWakeWordStandby()
                                 }
-                                startDirectVoiceCommand()
+                                stripped.isBlank() -> {
+                                    // User said bare "Hey Control" -> vibrate, pop overlay, and listen for command!
+                                    onHapticFeedback?.invoke()
+                                    onLaunchVoiceOverlay?.invoke()
+                                    _uiState.update {
+                                        it.copy(
+                                            assistantState = AssistantState.LISTENING,
+                                            lastSummary = "Listening… speak your command"
+                                        )
+                                    }
+                                    startDirectVoiceCommand()
+                                }
+                                else -> {
+                                    // User said "Hey Control, <command>" -> pop overlay & execute immediately!
+                                    onHapticFeedback?.invoke()
+                                    onLaunchVoiceOverlay?.invoke()
+                                    submitCommand(stripped, speakResponse = true)
+                                }
                             }
-                            stripped != null && stripped.isNotBlank() -> {
-                                // User said "Hey Control, <command>" in one breath -> execute immediately!
-                                onHapticFeedback?.invoke()
-                                if (wasWakeTriggered) onLaunchVoiceOverlay?.invoke()
-                                submitCommand(stripped, speakResponse = true, openFollowUpAfter = _uiState.value.continuousListening)
-                            }
-                            else -> {
-                                // Wake engine already consumed "Hey Control" and SpeechRecognizer heard the command itself!
-                                if (wasWakeTriggered) onLaunchVoiceOverlay?.invoke()
-                                submitCommand(spokenText, speakResponse = true, openFollowUpAfter = _uiState.value.continuousListening)
+                        } else {
+                            // Direct user-initiated voice tap (Main Orb, Floating Companion Orb, or Power Button Assistant)
+                            when {
+                                stripped != null && stripped.isBlank() -> {
+                                    // User tapped orb and said "Hey Control" -> keep listening for actual command
+                                    startDirectVoiceCommand()
+                                }
+                                stripped != null && stripped.isNotBlank() -> {
+                                    submitCommand(stripped, speakResponse = true)
+                                }
+                                else -> {
+                                    submitCommand(spokenText, speakResponse = true)
+                                }
                             }
                         }
                     }

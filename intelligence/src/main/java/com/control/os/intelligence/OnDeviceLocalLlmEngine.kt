@@ -43,11 +43,11 @@ enum class AiBrainMode(val displayName: String, val defaultEndpoint: String, val
 }
 
 data class LocalLlmState(
-    val mode: AiBrainMode = AiBrainMode.FREE_ZERO_KEY,
-    val modelName: String = AiBrainMode.FREE_ZERO_KEY.displayName,
-    val endpointUrl: String = AiBrainMode.FREE_ZERO_KEY.defaultEndpoint,
+    val mode: AiBrainMode = AiBrainMode.OFFLINE_NATIVE,
+    val modelName: String = AiBrainMode.OFFLINE_NATIVE.displayName,
+    val endpointUrl: String = AiBrainMode.OFFLINE_NATIVE.defaultEndpoint,
     val isReady: Boolean = true,
-    val statusMessage: String = "Active: Free Zero-Key AI (0 MB phone RAM, zero lag)."
+    val statusMessage: String = "Active: Instant Offline Native Engine (<1ms, 0 lag)."
 )
 
 /**
@@ -76,8 +76,8 @@ class OnDeviceLocalLlmEngine(
     private var optionalApiKey: String = prefs?.getString("ai_api_key", "").orEmpty()
 
     private fun loadSavedState(): LocalLlmState {
-        val modeName = prefs?.getString("ai_mode", AiBrainMode.FREE_ZERO_KEY.name) ?: AiBrainMode.FREE_ZERO_KEY.name
-        val mode = runCatching { AiBrainMode.valueOf(modeName) }.getOrDefault(AiBrainMode.FREE_ZERO_KEY)
+        val modeName = prefs?.getString("ai_mode", AiBrainMode.OFFLINE_NATIVE.name) ?: AiBrainMode.OFFLINE_NATIVE.name
+        val mode = runCatching { AiBrainMode.valueOf(modeName) }.getOrDefault(AiBrainMode.OFFLINE_NATIVE)
         val endpoint = prefs?.getString("ai_endpoint", mode.defaultEndpoint).orEmpty().ifBlank { mode.defaultEndpoint }
         return LocalLlmState(
             mode = mode,

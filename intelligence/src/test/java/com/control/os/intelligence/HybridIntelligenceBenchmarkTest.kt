@@ -44,6 +44,17 @@ class HybridIntelligenceBenchmarkTest {
         assertEquals("agent.os.click_ref", router.route("click @e1").steps.first().toolId)
         assertEquals("agent.os.fill_ref", router.route("fill @e2 hello world").steps.first().toolId)
         assertEquals("ui.action.click_text", router.route("tap Search").steps.first().toolId)
+        assertEquals("app.browser.new_tab", router.route("open new tab").steps.first().toolId)
+        assertEquals("ui.action.close_target", router.route("close this app").steps.first().toolId)
+
+        // Verify multi-step screen control decomposition & sequential dependency chaining
+        val multiUiPlan = router.route("open youtube and tap search and write lofi music")
+        assertEquals(3, multiUiPlan.steps.size)
+        assertEquals("app.launch", multiUiPlan.steps[0].toolId)
+        assertEquals("ui.action.click_text", multiUiPlan.steps[1].toolId)
+        assertTrue(multiUiPlan.steps[1].dependsOn.isNotEmpty())
+        assertEquals("ui.action.input_text", multiUiPlan.steps[2].toolId)
+        assertTrue(multiUiPlan.steps[2].dependsOn.isNotEmpty())
         assertEquals("ui.action.input_text", router.route("write hello world").steps.first().toolId)
         assertEquals("ui.action.scroll_down", router.route("scroll down").steps.first().toolId)
         assertEquals("ui.global.back", router.route("go back").steps.first().toolId)
