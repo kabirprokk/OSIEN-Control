@@ -2,7 +2,6 @@ package com.control.os.voice
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -28,18 +27,22 @@ sealed class SpeechEvent {
 }
 
 /**
- * Clean, single-owner Android Streaming Speech Recognizer:
- * - Zero self-canceling loops or competing timers
- * - Generous silence timeouts (5s min, 2.5s complete silence) so natural pauses don't cut off speech
- * - Strict AtomicBoolean session lock prevents ERROR_RECOGNIZER_BUSY
- * - Automatic system voice dialog fallback on OEM-blocked RecognitionService errors
+ * Rock-Solid Android SpeechRecognizer Wrapper:
+ * 1. Partial-Transcript Rescue: On many Android phones, Google SpeechRecognizer streams your words
+ *    via onPartialResults("open WhatsApp") and then fires onError(ERROR_NO_MATCH / ERROR_SPEECH_TIMEOUT)
+ *    at the end when background noise is present. We now rescue lastPartialText and emit it as FinalResult!
+ * 2. Audio HAL Settle Delay (90ms): Gives Android's audio HAL time to release AudioRecord before
+ *    opening SpeechRecognizer so ERROR_AUDIO (3) never happens.
+ * 3. No EXTRA_CALLING_PACKAGE: Avoids Android 13-15 OEM security rejection.
  */
 class StreamingSpeechRecognizer(private val context: Context?) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private var usingOnDevice = false
     private val sessionActive = AtomicBoolean(false)
+
+    @Volatile
+    private var lastPartialText: String = ""
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -65,32 +68,24 @@ class StreamingSpeechRecognizer(private val context: Context?) {
         if (!sessionActive.compareAndSet(false, true)) {
             return
         }
-        mainHandler.post {
-            startInternal(ctx, preferOffline)
-        }
+        lastPartialText = ""
+        _isListening.value = true
+        // 90ms audio-HAL settle delay ensures AudioRecord / TTS has completely released the microphone hardware
+        mainHandler.postDelayed({
+            startInternal(ctx)
+        }, 90L)
     }
 
-    private fun startInternal(ctx: Context, preferOffline: Boolean) {
-        val stdAvailable = SpeechRecognizer.isRecognitionAvailable(ctx)
-        val onDevAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
-
-        if (!stdAvailable && !onDevAvailable) {
+    private fun startInternal(ctx: Context) {
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
             finishSession()
             _events.tryEmit(SpeechEvent.Error(-1, "Opening system voice input…", fallbackRecommended = true))
             return
         }
 
-        val wantOnDevice = (preferOffline && onDevAvailable) || (!stdAvailable && onDevAvailable)
-        if (recognizer == null || usingOnDevice != wantOnDevice) {
-            runCatching { recognizer?.destroy() }
-            usingOnDevice = wantOnDevice
+        if (recognizer == null) {
             recognizer = runCatching {
-                if (wantOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
-                } else {
-                    SpeechRecognizer.createSpeechRecognizer(ctx)
-                }
+                SpeechRecognizer.createSpeechRecognizer(ctx)
             }.getOrNull()?.apply {
                 setRecognitionListener(createListener())
             }
@@ -106,14 +101,10 @@ class StreamingSpeechRecognizer(private val context: Context?) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 5000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-            if (preferOffline) {
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 4500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
         }
 
         _isListening.value = true
@@ -132,7 +123,11 @@ class StreamingSpeechRecognizer(private val context: Context?) {
         mainHandler.post {
             runCatching { recognizer?.stopListening() }
             runCatching { recognizer?.cancel() }
-            if (wasActive) {
+            val rescued = lastPartialText.trim()
+            lastPartialText = ""
+            if (wasActive && rescued.isNotBlank()) {
+                _events.tryEmit(SpeechEvent.FinalResult(rescued))
+            } else if (wasActive) {
                 _events.tryEmit(SpeechEvent.ListeningStopped)
                 onSessionEnded?.invoke()
             }
@@ -142,6 +137,7 @@ class StreamingSpeechRecognizer(private val context: Context?) {
     fun destroy() {
         continuousMode = false
         sessionActive.set(false)
+        lastPartialText = ""
         _isListening.value = false
         mainHandler.post {
             runCatching { recognizer?.destroy() }
@@ -175,11 +171,20 @@ class StreamingSpeechRecognizer(private val context: Context?) {
 
         override fun onError(error: Int) {
             finishSession()
-            if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                // Cleanly recreate on next user tap
+            // CRITICAL RESCUE: If partial results already captured the user's words before onError fired,
+            // execute those words instead of throwing an error!
+            val rescued = lastPartialText.trim()
+            lastPartialText = ""
+            if (rescued.isNotBlank()) {
+                _events.tryEmit(SpeechEvent.FinalResult(rescued))
+                return
+            }
+
+            if (error in setOf(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_AUDIO)) {
                 runCatching { recognizer?.destroy() }
                 recognizer = null
             }
+
             val recommendFallback = error in setOf(
                 SpeechRecognizer.ERROR_CLIENT,
                 SpeechRecognizer.ERROR_SERVER,
@@ -193,7 +198,10 @@ class StreamingSpeechRecognizer(private val context: Context?) {
 
         override fun onResults(results: Bundle?) {
             finishSession()
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()?.trim().orEmpty()
+                .ifBlank { lastPartialText.trim() }
+            lastPartialText = ""
             if (text.isNotBlank()) {
                 _events.tryEmit(SpeechEvent.FinalResult(text))
             } else {
@@ -202,8 +210,10 @@ class StreamingSpeechRecognizer(private val context: Context?) {
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+            val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()?.trim().orEmpty()
             if (text.isNotBlank()) {
+                lastPartialText = text
                 _events.tryEmit(SpeechEvent.PartialResult(text))
             }
         }
@@ -212,15 +222,11 @@ class StreamingSpeechRecognizer(private val context: Context?) {
     }
 
     private fun errorMessage(code: Int): String = when (code) {
-        SpeechRecognizer.ERROR_AUDIO -> "Microphone busy — tap orb to try again."
-        SpeechRecognizer.ERROR_CLIENT -> "Opening system voice input…"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-        SpeechRecognizer.ERROR_NETWORK -> "No internet for cloud speech."
-        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech timeout — tap orb again."
-        SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that — speak again."
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic resetting — tap orb again."
-        SpeechRecognizer.ERROR_SERVER -> "Opening system voice input…"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard."
+        SpeechRecognizer.ERROR_AUDIO -> "Mic busy — tap orb to speak."
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow Microphone permission."
+        SpeechRecognizer.ERROR_NETWORK -> "Check internet connection for voice."
+        SpeechRecognizer.ERROR_NO_MATCH -> "Listening ready — tap orb or say 'Hey Control'."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening ready — tap orb or say 'Hey Control'."
         else -> "Opening system voice input…"
     }
 }

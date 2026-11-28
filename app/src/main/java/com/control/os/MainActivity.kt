@@ -28,9 +28,15 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         val controller = ControlApplication.instance.controller
         controller.refreshDiagnostics()
-        if (granted && pendingStartListeningAfterMicGrant) {
-            pendingStartListeningAfterMicGrant = false
-            controller.startDirectVoiceCommand()
+        if (granted) {
+            // Automatically activate "Hey Control" wake word listening once mic permission is granted!
+            if (!controller.uiState.value.backgroundListeningActive) {
+                controller.toggleBackgroundListening(true)
+            }
+            if (pendingStartListeningAfterMicGrant) {
+                pendingStartListeningAfterMicGrant = false
+                controller.startDirectVoiceCommand()
+            }
         }
     }
 
@@ -92,6 +98,15 @@ class MainActivity : ComponentActivity() {
         )
 
         handleIncomingIntent(intent)
+
+        // Auto-enable "Hey Control" wake call on startup (or prompt for RECORD_AUDIO immediately)
+        if (controller.permissionManager.isGranted(Manifest.permission.RECORD_AUDIO)) {
+            if (!controller.uiState.value.backgroundListeningActive) {
+                controller.toggleBackgroundListening(true)
+            }
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
 
         val updateManager = ControlApplication.instance.updateManager
         setContent {

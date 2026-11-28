@@ -1,8 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "1.6.0",
-  "sha256": "cf94689d6c648b52a596a49bb6864ac1a97e5836ea4e5723901b0234e072cea9",
+  "versionCode": 8,
+  "versionName": "1.7.0",
+  "sha256": "7d709a9107b457a132afea3331ea175ce6bf760fbcf0ec712ed96f9b5c92bff8",
   "sizeBytes": 19194074,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.6.0/app-debug.apk",
-  "changelog": "Removed heavy MediaPipe JNI lag (APK back to ~18MB!). Added 100% Free Zero-Key AI Brain (works immediately, zero downloads, zero lag) + Local PC Ollama & Offline <1ms modes."
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.7.0/app-debug.apk",
+  "changelog": "Fixed 'Hey Control' wake-call syllable dip detector, prevented post-wake command dropping, rescued partial speech transcripts on noisy mic endings, and auto-enabled wake listening on launch."
 }

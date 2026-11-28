@@ -234,49 +234,45 @@ class ControlController(
                         }
                     }
                     is SpeechEvent.FinalResult -> {
-                        val spokenText = ev.text
+                        val spokenText = ev.text.trim()
+                        val wasWakeTriggered = inBackgroundWakeVerifyMode
+                        inBackgroundWakeVerifyMode = false
                         _uiState.update { it.copy(liveTranscript = spokenText, isListening = false) }
-                        if (inBackgroundWakeVerifyMode) {
-                            inBackgroundWakeVerifyMode = false
-                            val extracted = wakeWordEngine.extractZeroPauseCommand(spokenText)
-                            when {
-                                extracted == null -> {
-                                    // Ambient speech without wake word -> suppress false trigger silently
-                                    _uiState.update { it.copy(assistantState = AssistantState.IDLE, liveTranscript = "") }
+
+                        // Allow user to end the 30-second follow-up session naturally by voice
+                        val normEnd = spokenText.lowercase()
+                        if (normEnd in setOf("stop listening", "done", "that's all", "thats all", "cancel", "sleep", "bye control")) {
+                            endFollowUpWindow()
+                            _uiState.update { it.copy(assistantState = AssistantState.IDLE, lastSummary = "Standing by for 'Hey Control'.") }
+                            return@collect
+                        }
+
+                        // Strip wake phrase if present ("Hey Control, open WhatsApp" -> "open WhatsApp")
+                        val stripped = wakeWordEngine.extractZeroPauseCommand(spokenText)
+                        when {
+                            stripped != null && stripped.isBlank() -> {
+                                // User said bare "Hey Control" -> keep mic open immediately for the command!
+                                onHapticFeedback?.invoke()
+                                if (wasWakeTriggered) onLaunchVoiceOverlay?.invoke()
+                                _uiState.update {
+                                    it.copy(
+                                        assistantState = AssistantState.LISTENING,
+                                        lastSummary = "Listening… speak your command"
+                                    )
                                 }
-                                extracted.isBlank() -> {
-                                    // Bare "Hey Control" -> launch Gemini-style overlay and listen for command!
-                                    onHapticFeedback?.invoke()
-                                    onLaunchVoiceOverlay?.invoke()
-                                    startDirectVoiceCommand()
-                                }
-                                else -> {
-                                    // Zero-pause "Hey Control, open WhatsApp" -> pop overlay + execute immediately!
-                                    onHapticFeedback?.invoke()
-                                    onLaunchVoiceOverlay?.invoke()
-                                    submitCommand(extracted, speakResponse = true, openFollowUpAfter = _uiState.value.continuousListening)
-                                }
+                                startDirectVoiceCommand()
                             }
-                        } else {
-                            // Allow user to end the 30-second follow-up session naturally by voice
-                            val normEnd = spokenText.trim().lowercase()
-                            if (normEnd in setOf("stop listening", "done", "that's all", "thats all", "cancel", "sleep", "bye control")) {
-                                endFollowUpWindow()
-                                _uiState.update { it.copy(assistantState = AssistantState.IDLE, lastSummary = "Standing by for 'Hey Control'.") }
-                                return@collect
+                            stripped != null && stripped.isNotBlank() -> {
+                                // User said "Hey Control, <command>" in one breath -> execute immediately!
+                                onHapticFeedback?.invoke()
+                                if (wasWakeTriggered) onLaunchVoiceOverlay?.invoke()
+                                submitCommand(stripped, speakResponse = true, openFollowUpAfter = _uiState.value.continuousListening)
                             }
-                            // Direct active command (orb tap, overlay, power button / assistant trigger, or 30s follow-up)
-                            val stripped = wakeWordEngine.extractZeroPauseCommand(spokenText)
-                            val commandToRun = when {
-                                stripped == null -> spokenText
-                                stripped.isBlank() -> {
-                                    // User tapped mic and said "Hey Control" -> keep listening for the actual command
-                                    startDirectVoiceCommand()
-                                    return@collect
-                                }
-                                else -> stripped
+                            else -> {
+                                // Wake engine already consumed "Hey Control" and SpeechRecognizer heard the command itself!
+                                if (wasWakeTriggered) onLaunchVoiceOverlay?.invoke()
+                                submitCommand(spokenText, speakResponse = true, openFollowUpAfter = _uiState.value.continuousListening)
                             }
-                            submitCommand(commandToRun, speakResponse = true, openFollowUpAfter = _uiState.value.continuousListening)
                         }
                     }
                     is SpeechEvent.Error -> {
