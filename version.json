@@ -1,0 +1,8 @@
+﻿{
+    "changelog":  "Fixed speech cutoff with sentence stitching + OSIEN Agent-OS @e1/@e2 Accessibility Snapshot-Ref Observe-Act-Verify engine.",
+    "apkUrl":  "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.3.0/app-debug.apk",
+    "versionName":  "1.3.0",
+    "sha256":  "172a88ad69f46fa5503600c6290deffae70576e34ca04ebb4c725cb1e7373f2e",
+    "versionCode":  4,
+    "sizeBytes":  19177690
+}
