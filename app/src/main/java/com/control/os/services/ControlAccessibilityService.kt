@@ -202,23 +202,126 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
 
     override fun clickByText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
-        val q = text.trim().lowercase()
-        val matches = root.findAccessibilityNodeInfosByText(text)
-        for (node in matches) {
-            val r = Rect(); node.getBoundsInScreen(r)
-            if (clickSelfOrClickableParent(node)) {
-                ScreenIntelligenceBridge.showPointerCue(r.centerX(), r.centerY(), "Hands: $text", isHandsAction = true)
-                return true
+        val raw = text.trim()
+        // Strip filler words like "the", "icon", "button", "symbol", "option", "on"
+        val cleaned = raw.lowercase()
+            .replace(Regex("\\b(the|a|an|icon|button|symbol|option|tab|item|on|at|in|please)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { raw.lowercase() }
+
+        // 1. Handle positional / ordinal requests ("first result", "second item", "top right", "top left", "bottom right")
+        if (handlePositionalOrOrdinalClick(cleaned)) return true
+
+        // 2. Expand icon synonyms (e.g., "three dots" -> "more options", "cross" -> "close", "plus" -> "new tab / add")
+        val candidates = expandIconSynonyms(cleaned)
+
+        // 3. Fast native text search across all candidate labels
+        for (cand in candidates) {
+            val matches = root.findAccessibilityNodeInfosByText(cand)
+            for (node in matches) {
+                if (!node.isVisibleToUser) continue
+                val r = Rect(); node.getBoundsInScreen(r)
+                if (clickSelfOrClickableParent(node)) {
+                    ScreenIntelligenceBridge.showPointerCue(r.centerX(), r.centerY(), "Hands: $cand", isHandsAction = true)
+                    return true
+                }
             }
         }
-        val fuzzyNode = findNodeByTextOrDesc(root, q)
-        if (fuzzyNode != null) {
-            val r = Rect(); fuzzyNode.getBoundsInScreen(r)
-            ScreenIntelligenceBridge.showPointerCue(r.centerX(), r.centerY(), "Hands: $text", isHandsAction = true)
-            if (clickSelfOrClickableParent(fuzzyNode)) return true
-            if (r.centerX() > 0 || r.centerY() > 0) return tapCoordinates(r.centerX(), r.centerY())
+
+        // 4. Deep tree search matching text, contentDescription, hintText, AND viewIdResourceName!
+        for (cand in candidates) {
+            val fuzzyNode = findNodeByTextDescOrId(root, cand)
+            if (fuzzyNode != null) {
+                val r = Rect(); fuzzyNode.getBoundsInScreen(r)
+                ScreenIntelligenceBridge.showPointerCue(r.centerX(), r.centerY(), "Hands: $cand", isHandsAction = true)
+                if (clickSelfOrClickableParent(fuzzyNode)) return true
+                if (r.centerX() > 0 || r.centerY() > 0) return tapCoordinates(r.centerX(), r.centerY())
+            }
         }
         return false
+    }
+
+    private fun handlePositionalOrOrdinalClick(q: String): Boolean {
+        val snap = refreshScreen()
+        val clickables = snap.nodes.filter { it.isClickable && it.centerX > 0 && it.centerY > 120 }
+        val target: ScreenNodeInfo? = when {
+            q in setOf("first", "first result", "first video", "first chat", "1st", "top result") ->
+                clickables.filter { it.centerY > 260 }.minByOrNull { it.centerY }
+            q in setOf("second", "second result", "second video", "second chat", "2nd") ->
+                clickables.filter { it.centerY > 260 }.sortedBy { it.centerY }.getOrNull(1)
+            q in setOf("third", "third result", "3rd") ->
+                clickables.filter { it.centerY > 260 }.sortedBy { it.centerY }.getOrNull(2)
+            q.contains("top right") ->
+                clickables.filter { it.centerY < 360 }.maxByOrNull { it.centerX }
+            q.contains("top left") ->
+                clickables.filter { it.centerY < 360 }.minByOrNull { it.centerX }
+            q.contains("bottom right") ->
+                clickables.maxByOrNull { it.centerX + it.centerY }
+            q.contains("bottom left") ->
+                clickables.maxByOrNull { -it.centerX + it.centerY }
+            else -> null
+        }
+        if (target != null && target.ref.isNotBlank()) {
+            return clickByRef(target.ref)
+        }
+        return false
+    }
+
+    private fun expandIconSynonyms(q: String): List<String> {
+        val map = mapOf(
+            "search" to listOf("search", "find", "query", "explore", "search_button", "menuitem_search"),
+            "magnifying glass" to listOf("search", "find", "explore"),
+            "send" to listOf("send", "post", "submit", "reply", "send_button"),
+            "three dots" to listOf("more options", "more", "menu", "overflow", "options"),
+            "menu" to listOf("menu", "more options", "navigation drawer", "open navigation", "more"),
+            "more" to listOf("more options", "more", "menu"),
+            "close" to listOf("close", "dismiss", "cancel", "navigate up", "exit", "✕", "×", "close_button"),
+            "cross" to listOf("close", "dismiss", "clear", "cancel", "✕", "×"),
+            "x" to listOf("close", "dismiss", "clear", "✕"),
+            "skip" to listOf("skip", "skip ad", "skip ads", "skip_ad_button"),
+            "plus" to listOf("new tab", "add", "create", "new", "compose", "+", "fab", "new_tab_button"),
+            "new" to listOf("new tab", "new chat", "new message", "compose", "create", "add", "+"),
+            "add" to listOf("add", "new", "create", "+"),
+            "share" to listOf("share", "send to", "forward"),
+            "like" to listOf("like", "love", "heart", "thumbs up"),
+            "heart" to listOf("like", "love", "favorite"),
+            "profile" to listOf("profile", "account", "you", "my account", "avatar", "channel"),
+            "account" to listOf("account", "profile", "you"),
+            "settings" to listOf("settings", "preferences", "gear"),
+            "gear" to listOf("settings", "preferences"),
+            "back" to listOf("navigate up", "back", "previous"),
+            "home" to listOf("home", "feed"),
+            "play" to listOf("play", "resume", "watch"),
+            "pause" to listOf("pause", "stop"),
+            "mic" to listOf("voice", "microphone", "speak", "voice search"),
+            "camera" to listOf("camera", "take photo", "shutter"),
+            "attach" to listOf("attach", "attachment", "paperclip", "gallery"),
+            "call" to listOf("call", "voice call", "audio call"),
+            "video call" to listOf("video call", "video")
+        )
+        return (listOf(q) + (map[q] ?: emptyList())).distinct()
+    }
+
+    private fun findNodeByTextDescOrId(node: AccessibilityNodeInfo?, queryLower: String): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isVisibleToUser) {
+            val t = node.text?.toString()?.lowercase().orEmpty()
+            val d = node.contentDescription?.toString()?.lowercase().orEmpty()
+            val h = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString()?.lowercase().orEmpty() else ""
+            val id = node.viewIdResourceName?.substringAfterLast("/")?.lowercase().orEmpty()
+            if ((t.isNotEmpty() && (t == queryLower || t.contains(queryLower))) ||
+                (d.isNotEmpty() && (d == queryLower || d.contains(queryLower))) ||
+                (h.isNotEmpty() && (h == queryLower || h.contains(queryLower))) ||
+                (id.isNotEmpty() && (id == queryLower || id.contains(queryLower)))
+            ) {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            findNodeByTextDescOrId(node.getChild(i), queryLower)?.let { return it }
+        }
+        return null
     }
 
     private fun clickSelfOrClickableParent(start: AccessibilityNodeInfo): Boolean {
@@ -228,21 +331,6 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
             cur = cur.parent
         }
         return false
-    }
-
-    private fun findNodeByTextOrDesc(node: AccessibilityNodeInfo?, queryLower: String): AccessibilityNodeInfo? {
-        if (node == null) return null
-        val t = node.text?.toString()?.lowercase().orEmpty()
-        val d = node.contentDescription?.toString()?.lowercase().orEmpty()
-        if ((t.isNotEmpty() && (t == queryLower || t.contains(queryLower))) ||
-            (d.isNotEmpty() && (d == queryLower || d.contains(queryLower)))
-        ) {
-            return node
-        }
-        for (i in 0 until node.childCount) {
-            findNodeByTextOrDesc(node.getChild(i), queryLower)?.let { return it }
-        }
-        return null
     }
 
     private fun findEditableNear(node: AccessibilityNodeInfo?, cx: Int, cy: Int): AccessibilityNodeInfo? {

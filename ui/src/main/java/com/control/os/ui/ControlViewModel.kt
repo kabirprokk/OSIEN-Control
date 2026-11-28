@@ -137,25 +137,10 @@ class ControlController(
     fun startObservers() {
         speechRecognizer.onSpeechBargeIn = { voiceEngine.stop() }
         speechRecognizer.onSessionEnded = {
-            // If still inside the 30-second active screen follow-up window, automatically re-open mic!
-            val now = System.currentTimeMillis()
-            if (_uiState.value.continuousListening && now < activeFollowUpUntilMs && !securityEngine.isEmergencyStopped()) {
-                scope.launch {
-                    delay(450L)
-                    if (System.currentTimeMillis() < activeFollowUpUntilMs && !_uiState.value.isListening && !voiceEngine.isSpeaking.value) {
-                        startDirectVoiceCommand()
-                    }
-                }
-            } else if (_uiState.value.backgroundListeningActive || _uiState.value.wakeWordActive) {
-                // 30s window expired -> cleanly hand mic back to low-power background "Hey Control" VAD
-                scope.launch {
-                    delay(350L)
-                    if (!_uiState.value.isListening) {
-                        inBackgroundWakeVerifyMode = false
-                        wakeWordEngine.start()
-                    }
-                }
-            }
+            // Siri/Gemini behavior: Do NOT endlessly cycle SpeechRecognizer ON/OFF!
+            // Instead, wait 1.1s for speaker/beep echo to clear and silently re-arm "Hey Control" wake-word standby
+            // with multi-attempt retry so AudioRecord NEVER fails to re-acquire the mic after several uses!
+            rearmWakeWordStandby()
         }
 
         scope.launch {
@@ -320,19 +305,34 @@ class ControlController(
             if (speakResponse && report.spokenSummary.isNotBlank()) {
                 _uiState.update { it.copy(assistantState = AssistantState.SPEAKING) }
                 voiceEngine.speak(report.spokenSummary, offlineOnly = _uiState.value.offlineOnly)
-            }
-            if (openFollowUpAfter && !securityEngine.isEmergencyStopped()) {
-                // Start / refresh the 30-second active screen follow-up window!
-                startFollowUpWindow()
-                // Wait briefly for TTS to finish, then keep listening for taps, typing, scrolling, or next commands
                 var waitedMs = 0L
-                while (voiceEngine.isSpeaking.value && waitedMs < 4000L) {
-                    delay(200L)
-                    waitedMs += 200L
+                while (voiceEngine.isSpeaking.value && waitedMs < 5000L) {
+                    delay(180L)
+                    waitedMs += 180L
                 }
-                delay(350L)
-                if (System.currentTimeMillis() < activeFollowUpUntilMs && !_uiState.value.isListening) {
-                    startDirectVoiceCommand()
+            }
+            _uiState.update { it.copy(assistantState = AssistantState.IDLE) }
+            // Silently re-arm "Hey Control" wake-word standby (NO annoying auto-reopen SpeechRecognizer beep loop!)
+            rearmWakeWordStandby()
+        }
+    }
+
+    /**
+     * Reliably re-arms the silent "Hey Control" AudioRecord wake listener after SpeechRecognizer or TTS finishes.
+     * Retries up to 4 times across 2.5 seconds in case the Android audio HAL takes a moment to release the mic,
+     * ensuring the wake word works unlimited times without ever dying!
+     */
+    private fun rearmWakeWordStandby() {
+        if (!_uiState.value.backgroundListeningActive && !_uiState.value.wakeWordActive) return
+        if (securityEngine.isEmergencyStopped()) return
+        scope.launch {
+            for (waitMs in listOf(900L, 600L, 800L, 1200L)) {
+                delay(waitMs)
+                if (_uiState.value.isListening || voiceEngine.isSpeaking.value) return@launch
+                if (wakeWordEngine.isRunning.value) return@launch
+                inBackgroundWakeVerifyMode = false
+                if (wakeWordEngine.start()) {
+                    return@launch
                 }
             }
         }

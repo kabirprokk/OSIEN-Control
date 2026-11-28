@@ -1,8 +1,8 @@
 {
-  "versionCode": 9,
-  "versionName": "1.8.0",
-  "sha256": "0e84355c75e9c8b92c6db06716c70b0fdcf9d4997ba00e2442e8f19f4a27514b",
-  "sizeBytes": 19210458,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.8.0/app-debug.apk",
-  "changelog": "Added ✕ close badge on the Floating Companion Orb, 'Close Orb ✕' button on the Floating Pill, and open/close toggle on the home screen."
+  "versionCode": 10,
+  "versionName": "1.9.0",
+  "sha256": "e4b979e95447988e5cc6c474f5562a7dfb8fdf64ce7a8b7811d6cb202fa53de3",
+  "sizeBytes": 19210462,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.9.0/app-debug.apk",
+  "changelog": "Stopped irritating voice ON/OFF beep cycling, added multi-attempt 'Hey Control' wake recovery so wake word works unlimited times, plus 'Close Anything', 'Open New Tab', and smart icon/position clicking."
 }

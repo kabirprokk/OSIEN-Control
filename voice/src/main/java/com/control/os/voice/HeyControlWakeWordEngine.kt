@@ -104,10 +104,11 @@ class AcousticWakeWordDetector(
         val rms = sqrt(sumSq / length)
         val zcr = zeroCrossings.toDouble() / length
 
-        val threshold = (noiseFloorRms * (2.5 - sensitivity * 1.1)).coerceAtLeast(320.0)
-        val isSpeech = rms > threshold && zcr in 0.015..0.42
+        // Stricter vocal band & energy threshold so system beeps, clicks, or ambient noise never trigger wake!
+        val threshold = (noiseFloorRms * (2.85 - sensitivity * 1.05)).coerceAtLeast(420.0)
+        val isSpeech = rms > threshold && zcr in 0.025..0.30
         if (!isSpeech) {
-            noiseFloorRms = noiseFloorRms * 0.95 + rms.coerceAtLeast(100.0) * 0.05
+            noiseFloorRms = noiseFloorRms * 0.95 + rms.coerceAtLeast(120.0) * 0.05
         }
 
         val normalizedAmp = ((rms - noiseFloorRms).coerceAtLeast(0.0) / 4000.0).toFloat().coerceIn(0f, 1f)
@@ -122,30 +123,28 @@ class AcousticWakeWordDetector(
             if (score >= (1.0f - sensitivity * 0.45f)) {
                 triggered = "Hey Control"
                 confidence = score
-                cooldownFrames = 60
+                cooldownFrames = 80
             }
         } else {
             if (isSpeech) {
                 speechFrames++
                 silenceFramesAfterSpeech = 0
-                if (!inPeak && rms > threshold * 1.18) {
+                if (!inPeak && rms > threshold * 1.25) {
                     inPeak = true
                     currentPeakRms = rms
                     syllablePeaks++
                 } else if (inPeak) {
                     if (rms > currentPeakRms) currentPeakRms = rms
-                    // Intra-phrase consonant dip between syllables ("Hey" -> "Con" -> "trol") resets inPeak!
-                    if (rms < currentPeakRms * 0.65) {
+                    if (rms < currentPeakRms * 0.62) {
                         inPeak = false
                         currentPeakRms = 0.0
                     }
                 }
-                // Fast mid-utterance trigger as soon as 2+ clear syllables are detected (~240ms into "Hey Control...")
-                val reqPeaks = if (shortWakeWordEnabled) 1 else 2
-                if (speechFrames >= 8 && syllablePeaks >= reqPeaks) {
+                // Require at least 2 distinct syllable peaks across ~320ms+ ("Hey Con-trol") so single clicks/beeps never fire!
+                if (speechFrames >= 16 && syllablePeaks >= 2) {
                     triggered = "Hey Control"
-                    confidence = (0.78f + sensitivity * 0.20f).coerceAtMost(0.99f)
-                    cooldownFrames = 55
+                    confidence = (0.80f + sensitivity * 0.18f).coerceAtMost(0.99f)
+                    cooldownFrames = 85 // ~1.7s post-trigger guard
                     speechFrames = 0
                     syllablePeaks = 0
                     inPeak = false
@@ -155,11 +154,11 @@ class AcousticWakeWordDetector(
                 currentPeakRms = 0.0
                 if (speechFrames > 0) {
                     silenceFramesAfterSpeech++
-                    if (silenceFramesAfterSpeech >= 4) {
-                        if (speechFrames >= 5 && syllablePeaks >= 1) {
+                    if (silenceFramesAfterSpeech >= 5) {
+                        if (speechFrames in 14..75 && syllablePeaks >= 2) {
                             triggered = "Hey Control"
-                            confidence = 0.85f
-                            cooldownFrames = 55
+                            confidence = 0.86f
+                            cooldownFrames = 85
                         }
                         speechFrames = 0
                         syllablePeaks = 0
@@ -173,13 +172,13 @@ class AcousticWakeWordDetector(
         return FrameAnalysis(normalizedAmp, isSpeech, triggered, confidence, elapsedMs)
     }
 
-    fun reset() {
+    fun reset(initialCooldownFrames: Int = 55) {
         speechFrames = 0
         silenceFramesAfterSpeech = 0
         syllablePeaks = 0
         inPeak = false
         currentPeakRms = 0.0
-        cooldownFrames = 0
+        cooldownFrames = initialCooldownFrames
     }
 }
 

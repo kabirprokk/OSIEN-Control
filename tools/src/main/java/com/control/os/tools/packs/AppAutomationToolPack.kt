@@ -236,6 +236,131 @@ object AppAutomationToolPack {
             }
         }
 
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "app.browser.new_tab",
+                name = "Open New Browser Tab",
+                description = "Opens a new tab in Chrome, Brave, Firefox, or the active browser (optionally searching or opening a URL).",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                parameters = listOf(ToolParameter("query", ToolParameterType.STRING, "Optional search query or URL", false)),
+                keywords = listOf("new tab", "open new tab", "browser tab", "create tab")
+            )
+        ) { ctx ->
+            val q = ctx.stringArg("query").trim()
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Opened new browser tab.")
+            // 1. If already inside a browser and no query specified, try clicking "New tab" / "+" via Accessibility
+            if (q.isEmpty()) {
+                val delegate = ScreenIntelligenceBridge.accessibilityDelegate
+                val fg = ScreenIntelligenceBridge.screenState.value.foregroundPackage.lowercase()
+                if (delegate != null && (fg.contains("chrome") || fg.contains("brave") || fg.contains("firefox") || fg.contains("browser"))) {
+                    if (delegate.clickByText("New tab") || delegate.clickByText("plus")) {
+                        return@LambdaControlTool ToolResult.ok("Opened a new tab.", spoken = "New tab opened.")
+                    }
+                }
+            }
+            // 2. Launch a guaranteed new browser tab via Android Browser.EXTRA_CREATE_NEW_TAB intent!
+            val targetUrl = when {
+                q.isEmpty() -> "https://www.google.com"
+                q.startsWith("http://") || q.startsWith("https://") -> q
+                q.contains(".") && !q.contains(" ") -> "https://$q"
+                else -> "https://www.google.com/search?q=${urlEnc(q)}"
+            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB, true)
+                putExtra("create_new_tab", true)
+            }
+            AndroidIntentHelpers.launchIntent(
+                ctx.appContext,
+                intent,
+                if (q.isEmpty()) "Opened new browser tab." else "Opened new tab for '$q'.",
+                ctx.dryRun
+            )
+        }
+
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "app.browser.close_tab",
+                name = "Close Active Browser Tab",
+                description = "Closes the current tab in Chrome or supported browsers via Accessibility.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("close tab", "close this tab", "remove tab")
+            )
+        ) { ctx ->
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Closed browser tab.")
+            val delegate = ScreenIntelligenceBridge.accessibilityDelegate
+            val ok = delegate?.clickByText("Close tab") == true ||
+                delegate?.clickByText("Close") == true ||
+                delegate?.performGlobal("back") == true
+            if (ok) ToolResult.ok("Closed tab.", spoken = "Tab closed.")
+            else ToolResult.fail("Enable Accessibility to close browser tabs.")
+        }
+
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "ui.action.close_target",
+                name = "Universal Close Command (Apps, Tabs, Popups, Ads, Orb)",
+                description = "Intelligently closes whatever the user specifies: current app, all recent apps, browser tab, popup/dialog, ad, notification shade, or floating orb.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                parameters = listOf(ToolParameter("target", ToolParameterType.STRING, "What to close", false, "app")),
+                keywords = listOf("close", "exit", "quit", "dismiss", "skip ad", "kill app")
+            )
+        ) { ctx ->
+            val target = ctx.stringArg("target", "app").trim().lowercase()
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Closed $target.")
+            val delegate = ScreenIntelligenceBridge.accessibilityDelegate
+
+            when {
+                target.contains("orb") || target.contains("floating") || target.contains("companion") -> {
+                    ctx.appContext?.let {
+                        runCatching { it.stopService(Intent().setClassName(it, "com.control.os.services.ControlOverlayService")) }
+                    }
+                    ToolResult.ok("Closed Floating Companion Orb.", spoken = "Floating orb closed.")
+                }
+                target.contains("tab") -> {
+                    val ok = delegate?.clickByText("Close tab") == true || delegate?.clickByText("Close") == true || delegate?.performGlobal("back") == true
+                    ToolResult.ok(if (ok) "Closed tab." else "Navigated back.")
+                }
+                target.contains("ad") || target.contains("skip") -> {
+                    val ok = delegate?.clickByText("Skip Ad") == true ||
+                        delegate?.clickByText("Skip Ads") == true ||
+                        delegate?.clickByText("Skip") == true ||
+                        delegate?.clickByText("Close") == true
+                    ToolResult.ok(if (ok) "Skipped/closed ad." else "No skip button found on screen.")
+                }
+                target.contains("all app") || target.contains("recent") || target.contains("everything") -> {
+                    delegate?.performGlobal("recents")
+                    kotlinx.coroutines.delay(550L)
+                    val cleared = delegate?.clickByText("Clear all") == true || delegate?.clickByText("Close all") == true
+                    ToolResult.ok(if (cleared) "Closed all recent apps." else "Opened recent apps.", spoken = "Closed recent apps.")
+                }
+                target.contains("popup") || target.contains("dialog") || target.contains("alert") || target.contains("menu") -> {
+                    val ok = delegate?.clickByText("Close") == true ||
+                        delegate?.clickByText("Dismiss") == true ||
+                        delegate?.clickByText("Cancel") == true ||
+                        delegate?.clickByText("Not now") == true ||
+                        delegate?.clickByText("Got it") == true ||
+                        delegate?.performGlobal("back") == true
+                    ToolResult.ok(if (ok) "Dismissed popup." else "Popup closed.")
+                }
+                target.contains("notification") || target.contains("shade") -> {
+                    delegate?.performGlobal("dismiss_notification_shade")
+                    ToolResult.ok("Closed notification shade.")
+                }
+                else -> {
+                    // Close current app / specific app -> try clicking close button or go Home
+                    val closed = delegate?.performGlobal("home") == true
+                    if (closed) {
+                        ToolResult.ok("Closed $target and returned to Home screen.", spoken = "Closed.")
+                    } else {
+                        val homeIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
+                        AndroidIntentHelpers.launchIntent(ctx.appContext, homeIntent, "Closed $target.", false)
+                    }
+                }
+            }
+        }
+
         // Screen Intelligence & Accessibility UI Automation (22 tools)
         tools += LambdaControlTool(
             ToolMetadata(

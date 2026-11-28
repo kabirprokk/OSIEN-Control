@@ -323,6 +323,27 @@ class HybridIntentRouter(
             return step("agent.os.fill_ref", mapOf("ref" to m.groupValues[1], "text" to m.groupValues[2].trim()))
         }
 
+        // Universal Close Anything + New Tab + Skip Ad + Icon Click Intelligence
+        if (lower in setOf("open new tab", "new tab", "open a new tab", "create new tab", "add tab")) {
+            return step("app.browser.new_tab")
+        }
+        Regex("^(?:open\\s+)?new\\s+tab\\s+(?:and\\s+)?(?:for|search|open|go\\s+to)\\s+(.+)$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.browser.new_tab", mapOf("query" to m.groupValues[1].trim()))
+        }
+        if (lower in setOf("close tab", "close this tab", "exit tab")) {
+            return step("app.browser.close_tab")
+        }
+        if (lower in setOf("skip ad", "skip ads", "close ad", "skip")) {
+            return step("ui.action.close_target", mapOf("target" to "ad"))
+        }
+        Regex("^(?:close|exit|quit|dismiss|hide)\\s+(.+)$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            val target = m.groupValues[1].trim()
+            return step("ui.action.close_target", mapOf("target" to target))
+        }
+        if (lower in setOf("close", "exit", "quit", "close it")) {
+            return step("ui.action.close_target", mapOf("target" to "app"))
+        }
+
         // On-Screen UI Automation (Tap, Click, Write, Type, Scroll, Back, Home, Screenshot)
         rxClickUi.find(clause)?.let { m ->
             return step("ui.action.click_text", mapOf("text" to m.groupValues[1].trim()))
