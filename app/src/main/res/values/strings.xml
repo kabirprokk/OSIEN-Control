@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CONTROL</string>
+    <string name="accessibility_service_label">CONTROL Screen Intelligence</string>
+    <string name="accessibility_service_description">Allows CONTROL to understand visible screen context and perform user-authorized app navigation, tapping, scrolling, and text entry.</string>
+    <string name="notification_listener_label">CONTROL Notification Intelligence</string>
+    <string name="shortcut_listen_short">Voice Command</string>
+    <string name="shortcut_listen_long">Speak to CONTROL</string>
+    <string name="shortcut_flashlight_short">Flashlight</string>
+    <string name="shortcut_flashlight_long">Toggle Flashlight</string>
+</resources>

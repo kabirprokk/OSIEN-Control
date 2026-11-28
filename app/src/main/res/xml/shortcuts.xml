@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:shortcutId="listen_now"
+        android:shortcutLongLabel="@string/shortcut_listen_long"
+        android:shortcutShortLabel="@string/shortcut_listen_short">
+        <intent
+            android:action="com.control.os.ACTION_LISTEN"
+            android:targetClass="com.control.os.MainActivity"
+            android:targetPackage="com.control.os" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:shortcutId="toggle_flashlight"
+        android:shortcutLongLabel="@string/shortcut_flashlight_long"
+        android:shortcutShortLabel="@string/shortcut_flashlight_short">
+        <intent
+            android:action="com.control.os.ACTION_COMMAND"
+            android:targetClass="com.control.os.MainActivity"
+            android:targetPackage="com.control.os">
+            <extra android:name="command" android:value="toggle flashlight" />
+        </intent>
+    </shortcut>
+</shortcuts>

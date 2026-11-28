@@ -1,0 +1,5 @@
+-keep class com.control.os.core.** { *; }
+-keep class com.control.os.memory.** { *; }
+-keepattributes *Annotation*
+-dontwarn okhttp3.**
+-dontwarn okio.**
