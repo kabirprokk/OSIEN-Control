@@ -39,7 +39,10 @@ class HybridIntelligenceBenchmarkTest {
         val plan2 = router.route("Hey Control, flashlight chalu karo")
         assertEquals("device.flashlight.on", plan2.steps.first().toolId)
 
-        // Verify Tier-0 on-screen automation commands (tapping, writing, scrolling, back)
+        // Verify OSIEN Agent-OS @e1/@e2 snapshot-ref commands
+        assertEquals("agent.os.snapshot", router.route("snapshot screen").steps.first().toolId)
+        assertEquals("agent.os.click_ref", router.route("click @e1").steps.first().toolId)
+        assertEquals("agent.os.fill_ref", router.route("fill @e2 hello world").steps.first().toolId)
         assertEquals("ui.action.click_text", router.route("tap Search").steps.first().toolId)
         assertEquals("ui.action.input_text", router.route("write hello world").steps.first().toolId)
         assertEquals("ui.action.scroll_down", router.route("scroll down").steps.first().toolId)

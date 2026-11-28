@@ -482,6 +482,23 @@ private fun ContextTelemetryTab(
         item {
             GlassPanel(modifier = Modifier.fillMaxWidth()) {
                 Column {
+                    Text("OSIEN Agent-OS Live Tree (@e1, @e2…)", color = GlassPalette.SilverPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Spacer(Modifier.height(6.dp))
+                    val snapText = state.deviceContext.screen.toAgentSnapshotText(interactiveOnly = true)
+                    Text(
+                        text = if (state.deviceContext.screen.nodes.isEmpty()) {
+                            "Enable 'CONTROL Screen Intelligence' in Accessibility Settings to stream live @e1/@e2 OS element refs."
+                        } else snapText.take(900),
+                        color = GlassPalette.LuminousIce,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        item {
+            GlassPanel(modifier = Modifier.fillMaxWidth()) {
+                Column {
                     Text("Measured Performance Telemetry", color = GlassPalette.SilverPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Spacer(Modifier.height(6.dp))
                     if (state.latencyStats.isEmpty()) {

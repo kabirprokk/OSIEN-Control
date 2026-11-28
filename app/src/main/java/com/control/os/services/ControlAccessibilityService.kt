@@ -1,6 +1,9 @@
 package com.control.os.services
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
@@ -9,12 +12,18 @@ import com.control.os.context.AccessibilityActionDelegate
 import com.control.os.context.ScreenIntelligenceBridge
 import com.control.os.context.ScreenNodeInfo
 import com.control.os.context.ScreenSnapshot
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * User-authorized Android Accessibility Service powering CONTROL's Screen Intelligence
- * and multi-step Application Automation.
+ * OSIEN Agent-OS Accessibility Daemon (Android equivalent of Vercel Labs' agent-browser):
+ * - Converts the live Android Accessibility Tree into compact @e1, @e2, @e3... element refs
+ * - Maintains a live ref -> (bounds, node) table for instant deterministic clicking & filling
+ * - Automatically falls back to hardware GestureDescription finger-tap at exact (centerX, centerY)
+ *   for custom/Flutter/React Native/Canvas views where ACTION_CLICK is unsupported!
  */
 class ControlAccessibilityService : AccessibilityService(), AccessibilityActionDelegate {
+
+    private val refNodeCache = ConcurrentHashMap<String, ScreenNodeInfo>()
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -37,6 +46,7 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
         if (ScreenIntelligenceBridge.accessibilityDelegate === this) {
             ScreenIntelligenceBridge.accessibilityDelegate = null
         }
+        refNodeCache.clear()
         super.onDestroy()
     }
 
@@ -44,7 +54,9 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
         val root = rootInActiveWindow ?: return ScreenIntelligenceBridge.screenState.value
         val nodes = mutableListOf<ScreenNodeInfo>()
         val texts = mutableListOf<String>()
-        traverse(root, nodes, texts, depth = 0)
+        val counter = intArrayOf(0)
+        refNodeCache.clear()
+        traverse(root, nodes, texts, counter, depth = 0)
         val snap = ScreenSnapshot(
             foregroundPackage = root.packageName?.toString().orEmpty(),
             visibleTexts = texts.distinct().take(60),
@@ -59,38 +71,142 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
         node: AccessibilityNodeInfo?,
         outNodes: MutableList<ScreenNodeInfo>,
         outTexts: MutableList<String>,
+        refCounter: IntArray,
         depth: Int
     ) {
-        if (node == null || depth > 14 || outNodes.size >= 120) return
+        if (node == null || depth > 16 || outNodes.size >= 120) return
         val txt = node.text?.toString()?.trim()
         val desc = node.contentDescription?.toString()?.trim()
+        val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString()?.trim() else null
         if (!txt.isNullOrEmpty()) outTexts += txt
         if (!desc.isNullOrEmpty()) outTexts += desc
-        outNodes += ScreenNodeInfo(
-            viewId = node.viewIdResourceName,
-            className = node.className?.toString(),
-            text = txt,
-            contentDescription = desc,
-            isClickable = node.isClickable,
-            isEditable = node.isEditable,
-            isScrollable = node.isScrollable
-        )
-        for (i in 0 until node.childCount) {
-            traverse(node.getChild(i), outNodes, outTexts, depth + 1)
+
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val interactive = node.isClickable || node.isEditable || node.isScrollable || node.isCheckable
+        val hasLabel = !txt.isNullOrEmpty() || !desc.isNullOrEmpty() || !hint.isNullOrEmpty()
+
+        if (interactive || hasLabel) {
+            val ref = if (interactive) "@e${++refCounter[0]}" else ""
+            val role = inferRole(node)
+            val info = ScreenNodeInfo(
+                ref = ref,
+                role = role,
+                viewId = node.viewIdResourceName,
+                className = node.className?.toString(),
+                text = txt,
+                contentDescription = desc,
+                hintText = hint,
+                isClickable = node.isClickable,
+                isEditable = node.isEditable,
+                isScrollable = node.isScrollable,
+                isFocused = node.isFocused,
+                isChecked = node.isChecked,
+                centerX = rect.centerX(),
+                centerY = rect.centerY()
+            )
+            outNodes += info
+            if (ref.isNotEmpty()) {
+                refNodeCache[ref.lowercase()] = info
+            }
         }
+        for (i in 0 until node.childCount) {
+            traverse(node.getChild(i), outNodes, outTexts, refCounter, depth + 1)
+        }
+    }
+
+    private fun inferRole(node: AccessibilityNodeInfo): String {
+        val cls = node.className?.toString()?.lowercase().orEmpty()
+        return when {
+            node.isEditable || cls.contains("edittext") -> "input"
+            cls.contains("button") -> "button"
+            cls.contains("switch") || cls.contains("toggle") -> "switch"
+            cls.contains("checkbox") -> "checkbox"
+            cls.contains("tab") -> "tab"
+            cls.contains("image") && node.isClickable -> "icon_btn"
+            node.isScrollable -> "scroll"
+            node.isClickable -> "item"
+            else -> "text"
+        }
+    }
+
+    override fun clickByRef(ref: String): Boolean {
+        val key = ref.trim().lowercase().let { if (it.startsWith("@")) it else "@$it" }
+        val info = refNodeCache[key] ?: run {
+            refreshScreen()
+            refNodeCache[key]
+        } ?: return false
+
+        // 1. Try viewId / label semantic node click first
+        val root = rootInActiveWindow
+        if (root != null) {
+            if (!info.viewId.isNullOrBlank()) {
+                val byId = root.findAccessibilityNodeInfosByViewId(info.viewId)
+                val matched = byId.firstOrNull { n ->
+                    val r = Rect(); n.getBoundsInScreen(r)
+                    kotlin.math.abs(r.centerX() - info.centerX) < 30 && kotlin.math.abs(r.centerY() - info.centerY) < 30
+                } ?: byId.firstOrNull()
+                if (matched != null && clickSelfOrClickableParent(matched)) return true
+            }
+            if (!info.text.isNullOrBlank()) {
+                val byText = root.findAccessibilityNodeInfosByText(info.text)
+                if (byText.any { clickSelfOrClickableParent(it) }) return true
+            }
+        }
+        // 2. Hardware gesture tap fallback at exact screen coordinates (works on Flutter/WebView/Custom UI!)
+        return if (info.centerX > 0 || info.centerY > 0) tapCoordinates(info.centerX, info.centerY) else false
+    }
+
+    override fun fillByRef(ref: String, text: String): Boolean {
+        val key = ref.trim().lowercase().let { if (it.startsWith("@")) it else "@$it" }
+        val info = refNodeCache[key] ?: run {
+            refreshScreen()
+            refNodeCache[key]
+        } ?: return false
+
+        val root = rootInActiveWindow ?: return false
+        val target = findEditableNear(root, info.centerX, info.centerY)
+            ?: findEditableNode(root, info.hintText ?: info.text)
+            ?: findEditableNode(root, null)
+
+        if (target != null) {
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }
+        // Tap coordinates to focus if node wasn't standard EditText
+        if (info.centerX > 0 || info.centerY > 0) {
+            tapCoordinates(info.centerX, info.centerY)
+            return inputText(text, null)
+        }
+        return false
+    }
+
+    override fun tapCoordinates(x: Int, y: Int): Boolean {
+        if (x < 0 || y < 0) return false
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 65L))
+            .build()
+        return dispatchGesture(gesture, null, null)
     }
 
     override fun clickByText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
         val q = text.trim().lowercase()
-        // 1. Fast native text search
         val matches = root.findAccessibilityNodeInfosByText(text)
         for (node in matches) {
             if (clickSelfOrClickableParent(node)) return true
         }
-        // 2. Deep tree fallback matching contentDescription, partial text, or icon labels (Search, Send, Like, etc.)
         val fuzzyNode = findNodeByTextOrDesc(root, q)
-        if (fuzzyNode != null && clickSelfOrClickableParent(fuzzyNode)) return true
+        if (fuzzyNode != null) {
+            if (clickSelfOrClickableParent(fuzzyNode)) return true
+            val r = Rect(); fuzzyNode.getBoundsInScreen(r)
+            if (r.centerX() > 0 || r.centerY() > 0) return tapCoordinates(r.centerX(), r.centerY())
+        }
         return false
     }
 
@@ -114,6 +230,18 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
         }
         for (i in 0 until node.childCount) {
             findNodeByTextOrDesc(node.getChild(i), queryLower)?.let { return it }
+        }
+        return null
+    }
+
+    private fun findEditableNear(node: AccessibilityNodeInfo?, cx: Int, cy: Int): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isEditable) {
+            val r = Rect(); node.getBoundsInScreen(r)
+            if (kotlin.math.abs(r.centerX() - cx) < 80 && kotlin.math.abs(r.centerY() - cy) < 80) return node
+        }
+        for (i in 0 until node.childCount) {
+            findEditableNear(node.getChild(i), cx, cy)?.let { return it }
         }
         return null
     }

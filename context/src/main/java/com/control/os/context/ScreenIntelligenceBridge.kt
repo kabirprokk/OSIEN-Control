@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.asStateFlow
 interface AccessibilityActionDelegate {
     fun clickByText(text: String): Boolean
     fun clickByViewId(viewId: String): Boolean
+    fun clickByRef(ref: String): Boolean
+    fun fillByRef(ref: String, text: String): Boolean
+    fun tapCoordinates(x: Int, y: Int): Boolean
     fun inputText(text: String, targetHint: String?): Boolean
     fun scroll(direction: String): Boolean
     fun performGlobal(actionName: String): Boolean

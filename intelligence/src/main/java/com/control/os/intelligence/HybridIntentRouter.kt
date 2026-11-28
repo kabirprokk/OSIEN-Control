@@ -48,6 +48,8 @@ class HybridIntentRouter(
     private val rxWebSearch = Regex("^(?:search|google|look up)\\s+(?:for\\s+)?(.+)", RegexOption.IGNORE_CASE)
     private val rxClickUi = Regex("^(?:tap|click|press|select|hit|touch)\\s+(?:on\\s+)?(?:the\\s+)?(.+?)(?:\\s+button)?$", RegexOption.IGNORE_CASE)
     private val rxTypeUi = Regex("^(?:type|write|enter|input|fill)\\s+(.+)$", RegexOption.IGNORE_CASE)
+    private val rxClickRef = Regex("^(?:tap|click|press)\\s+(@e\\d+)$", RegexOption.IGNORE_CASE)
+    private val rxFillRef = Regex("^(?:fill|type|write|enter)\\s+(@e\\d+)\\s+(.+)$", RegexOption.IGNORE_CASE)
     private val rxNumber = Regex("-?\\d+(?:\\.\\d+)?")
 
     fun clearCache() {
@@ -293,6 +295,17 @@ class HybridIntentRouter(
         if (lower.contains("battery")) return step("device.info.battery_level")
         if (lower.contains("storage") || lower.contains("disk space")) return step("device.info.storage_status")
         if (lower.contains("read notifications") || lower.contains("my notifications")) return step("comm.notifications.read_all")
+
+        // OSIEN Agent-OS Snapshot-and-Ref Commands (@e1, @e2...)
+        if (lower in setOf("snapshot", "snapshot screen", "screen snapshot", "show screen refs", "os snapshot")) {
+            return step("agent.os.snapshot")
+        }
+        rxClickRef.find(clause)?.let { m ->
+            return step("agent.os.click_ref", mapOf("ref" to m.groupValues[1]))
+        }
+        rxFillRef.find(clause)?.let { m ->
+            return step("agent.os.fill_ref", mapOf("ref" to m.groupValues[1], "text" to m.groupValues[2].trim()))
+        }
 
         // On-Screen UI Automation (Tap, Click, Write, Type, Scroll, Back, Home, Screenshot)
         rxClickUi.find(clause)?.let { m ->

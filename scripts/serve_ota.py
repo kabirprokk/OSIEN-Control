@@ -18,9 +18,9 @@ from pathlib import Path
 PORT = 8787
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 APK_PATH = PROJECT_ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
-VERSION_CODE = 3
-VERSION_NAME = "1.2.0"
-CHANGELOG = "Fixed SpeechRecognizer errors with automatic system voice fallback, fuzzy app resolution & 30s screen control."
+VERSION_CODE = 4
+VERSION_NAME = "1.3.0"
+CHANGELOG = "Sentence-completion speech stitching (no mid-sentence cutoff) + OSIEN Agent-OS @e1/@e2 Accessibility Snapshot-Ref Observe-Act-Verify engine."
 
 
 def get_lan_ip() -> str:

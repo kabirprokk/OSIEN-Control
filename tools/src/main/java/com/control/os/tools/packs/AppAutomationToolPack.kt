@@ -141,7 +141,67 @@ object AppAutomationToolPack {
             AndroidIntentHelpers.openUrl(ctx.appContext, url, "Opened Play Store for '$q'.", ctx.dryRun)
         }
 
-        // 2. Screen Intelligence & Accessibility UI Automation (22 tools)
+        // 2. OSIEN Agent-OS Snapshot-and-Ref Daemon Tools (@e1, @e2...) + Accessibility UI Automation
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "agent.os.snapshot",
+                name = "OS Agent Snapshot (@e1, @e2 Tree)",
+                description = "Captures the compact interactive OS Accessibility Tree with @e1, @e2... element refs and screen coordinates for AI control.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("snapshot", "agent snapshot", "screen refs", "accessibility tree", "@e1")
+            )
+        ) {
+            val snap = ScreenIntelligenceBridge.accessibilityDelegate?.refreshScreen()
+                ?: ScreenIntelligenceBridge.screenState.value
+            val text = snap.toAgentSnapshotText(interactiveOnly = true)
+            ToolResult.ok(text, mapOf("snapshot" to text, "elementCount" to snap.nodes.count { it.ref.isNotBlank() }), "Captured ${snap.nodes.count { it.ref.isNotBlank() }} interactive screen elements.")
+        }
+
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "agent.os.click_ref",
+                name = "Click OS Element Ref (@eN)",
+                description = "Deterministically clicks an @e1/@e2 element ref from the live OS snapshot (with hardware coordinate gesture fallback).",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                parameters = listOf(ToolParameter("ref", ToolParameterType.STRING, "Element ref such as @e1", true)),
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("click @e", "tap @e", "ref click", "agent click")
+            )
+        ) { ctx ->
+            val ref = ctx.stringArg("ref")
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Clicked $ref.")
+            val ok = ScreenIntelligenceBridge.accessibilityDelegate?.clickByRef(ref) == true
+            if (ok) ToolResult.ok("Clicked $ref on screen.")
+            else ToolResult.fail("Could not click $ref. Run snapshot first or check Accessibility permission.")
+        }
+
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "agent.os.fill_ref",
+                name = "Fill OS Input Ref (@eN)",
+                description = "Focuses and types text into an @eN input element ref from the live OS snapshot.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                parameters = listOf(
+                    ToolParameter("ref", ToolParameterType.STRING, "Input ref such as @e2", true),
+                    ToolParameter("text", ToolParameterType.STRING, "Text to fill", true)
+                ),
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("fill @e", "type @e", "ref fill", "agent fill")
+            )
+        ) { ctx ->
+            val ref = ctx.stringArg("ref")
+            val text = ctx.stringArg("text")
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Filled $ref with '$text'.")
+            val ok = ScreenIntelligenceBridge.accessibilityDelegate?.fillByRef(ref, text) == true
+            if (ok) ToolResult.ok("Filled $ref with '$text'.")
+            else ToolResult.fail("Could not fill $ref. Ensure Accessibility Service is enabled.")
+        }
+
+        // Screen Intelligence & Accessibility UI Automation (22 tools)
         tools += LambdaControlTool(
             ToolMetadata(
                 id = "ui.screen.inspect",
