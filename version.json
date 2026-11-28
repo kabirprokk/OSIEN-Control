@@ -1,8 +1,8 @@
 {
-  "versionCode": 8,
-  "versionName": "1.7.0",
-  "sha256": "7d709a9107b457a132afea3331ea175ce6bf760fbcf0ec712ed96f9b5c92bff8",
-  "sizeBytes": 19194074,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.7.0/app-debug.apk",
-  "changelog": "Fixed 'Hey Control' wake-call syllable dip detector, prevented post-wake command dropping, rescued partial speech transcripts on noisy mic endings, and auto-enabled wake listening on launch."
+  "versionCode": 9,
+  "versionName": "1.8.0",
+  "sha256": "0e84355c75e9c8b92c6db06716c70b0fdcf9d4997ba00e2442e8f19f4a27514b",
+  "sizeBytes": 19210458,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.8.0/app-debug.apk",
+  "changelog": "Added ✕ close badge on the Floating Companion Orb, 'Close Orb ✕' button on the Floating Pill, and open/close toggle on the home screen."
 }

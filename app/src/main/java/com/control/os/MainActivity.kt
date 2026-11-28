@@ -150,6 +150,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchFloatingCompanion() {
+        if (com.control.os.services.ControlOverlayService.isRunning) {
+            stopService(Intent(this, com.control.os.services.ControlOverlayService::class.java))
+            return
+        }
         if (!Settings.canDrawOverlays(this)) {
             val intent = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,

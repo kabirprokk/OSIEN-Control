@@ -235,7 +235,7 @@ private fun CommandCenterTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             GlassChip(
-                label = "Float Companion Orb",
+                label = "Float Companion (Open/Close)",
                 selected = true,
                 onClick = onLaunchFloatingCompanion
             )

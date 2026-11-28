@@ -189,10 +189,33 @@ class ControlOverlayService : Service() {
             setColor(Color.argb(205, 14, 18, 28))
             setStroke((2.5f * density).toInt(), Color.argb(225, 220, 232, 255))
         }
-        val orb = View(this).apply { background = orbBg }
+        val closeBadgeSize = (20 * density).toInt()
+        val closeBadge = android.widget.TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(235, 255, 82, 99))
+            }
+            setOnClickListener {
+                isRunning = false
+                stopSelf()
+            }
+        }
+        val orbCircle = View(this).apply { background = orbBg }
+        val orb = android.widget.FrameLayout(this).apply {
+            addView(orbCircle, android.widget.FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
+            addView(
+                closeBadge,
+                android.widget.FrameLayout.LayoutParams(closeBadgeSize, closeBadgeSize, Gravity.TOP or Gravity.END)
+            )
+        }
+        isRunning = true
 
         val orbParams = WindowManager.LayoutParams(
-            sizePx, sizePx,
+            sizePx + (6 * density).toInt(), sizePx + (6 * density).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
@@ -204,7 +227,7 @@ class ControlOverlayService : Service() {
 
         // Smooth drag + tap detection (tap triggers in-place voice pill without leaving current app!)
         var startX = 0; var startY = 0; var touchX = 0f; var touchY = 0f; var moved = false
-        orb.setOnTouchListener { _, ev ->
+        orbCircle.setOnTouchListener { _, ev ->
             when (ev.action) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     startX = orbParams.x; startY = orbParams.y
@@ -267,16 +290,29 @@ class ControlOverlayService : Service() {
             val tv = android.widget.TextView(this).apply {
                 setTextColor(Color.parseColor("#F3F6FA"))
                 textSize = 12.5f
-                setPadding((16 * density).toInt(), (11 * density).toInt(), (16 * density).toInt(), (11 * density).toInt())
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val closeOrbBtn = android.widget.TextView(this).apply {
+                text = "Close Orb ✕"
+                setTextColor(Color.parseColor("#FF6B7A"))
+                textSize = 11.5f
+                setPadding((10 * density).toInt(), (6 * density).toInt(), (10 * density).toInt(), (6 * density).toInt())
+                setOnClickListener {
+                    isRunning = false
+                    stopSelf()
+                }
             }
             val container = android.widget.LinearLayout(this).apply {
-                orientation = android.widget.LinearLayout.VERTICAL
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((16 * density).toInt(), (11 * density).toInt(), (12 * density).toInt(), (11 * density).toInt())
                 background = GradientDrawable().apply {
                     cornerRadius = 24 * density
                     setColor(Color.argb(220, 12, 16, 24))
                     setStroke((1.5f * density).toInt(), Color.argb(160, 220, 232, 255))
                 }
                 addView(tv)
+                addView(closeOrbBtn)
                 setOnClickListener { hideFloatingPill() }
             }
             val p = WindowManager.LayoutParams(
@@ -359,6 +395,7 @@ class ControlOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         pointerHideJob?.cancel()
         orbView?.let { runCatching { wm?.removeView(it) } }
         hideFloatingPill()
@@ -369,6 +406,11 @@ class ControlOverlayService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        @Volatile
+        var isRunning: Boolean = false
+    }
 }
 
 /**
