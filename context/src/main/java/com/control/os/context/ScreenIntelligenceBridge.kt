@@ -22,9 +22,17 @@ interface NotificationActionDelegate {
     fun dismissByPackage(packageName: String): Int
 }
 
+data class ScreenPointerCue(
+    val x: Int,
+    val y: Int,
+    val label: String,
+    val isHandsAction: Boolean = false, // false = Point/Guide ring, true = Hands touch ripple
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 /**
- * Thread-safe bridge connecting Android AccessibilityService & NotificationListenerService
- * to CONTROL's ContextEngine and Application Automation tools.
+ * Thread-safe bridge connecting Android AccessibilityService, NotificationListenerService,
+ * and Visual Screen Pointer / Hands Overlay to CONTROL's ContextEngine and tools.
  */
 object ScreenIntelligenceBridge {
 
@@ -34,6 +42,9 @@ object ScreenIntelligenceBridge {
     private val _notifications = MutableStateFlow<List<NotificationInfo>>(emptyList())
     val notifications: StateFlow<List<NotificationInfo>> = _notifications.asStateFlow()
 
+    private val _pointerCue = MutableStateFlow<ScreenPointerCue?>(null)
+    val pointerCue: StateFlow<ScreenPointerCue?> = _pointerCue.asStateFlow()
+
     @Volatile
     var accessibilityDelegate: AccessibilityActionDelegate? = null
 
@@ -42,6 +53,16 @@ object ScreenIntelligenceBridge {
 
     fun isAccessibilityConnected(): Boolean = accessibilityDelegate != null
     fun isNotificationListenerConnected(): Boolean = notificationDelegate != null
+
+    fun showPointerCue(x: Int, y: Int, label: String, isHandsAction: Boolean = false) {
+        if (x > 0 || y > 0) {
+            _pointerCue.value = ScreenPointerCue(x, y, label, isHandsAction)
+        }
+    }
+
+    fun clearPointerCue() {
+        _pointerCue.value = null
+    }
 
     fun updateScreen(snapshot: ScreenSnapshot) {
         _screenState.value = snapshot

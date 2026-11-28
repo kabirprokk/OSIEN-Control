@@ -1,8 +1,8 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4.0",
-  "sha256": "93349536702b233522d933c1d5663ae3a607337f3170e68e39943fbdd33af24a",
-  "sizeBytes": 69108393,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.4.0/app-debug.apk",
-  "changelog": "Fixed voice mic race conditions, sequential app+UI screen control, and added 100% local on-device MediaPipe LLM brain (zero APIs/credits)."
+  "versionCode": 6,
+  "versionName": "1.5.0",
+  "sha256": "0d6f2cc645e9c2f020b63e3161c5b56a181820f6a916217c583268e93716e7e3",
+  "sizeBytes": 69124777,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.5.0/app-debug.apk",
+  "changelog": "Nus-Companion-style Floating Companion Orb + In-Place Floating Pill + Visual Screen Pointer & Hands Touch Ripple Overlay over every Android app."
 }

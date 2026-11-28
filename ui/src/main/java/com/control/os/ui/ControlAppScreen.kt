@@ -77,6 +77,7 @@ fun ControlMainScreen(
     updateState: UpdateBannerState = UpdateBannerState(),
     onRequestPermissions: () -> Unit = {},
     onOpenDefaultAssistantSettings: () -> Unit = {},
+    onLaunchFloatingCompanion: () -> Unit = {},
     onCheckForUpdate: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
     onSaveUpdateServerUrl: (String) -> Unit = {}
@@ -158,7 +159,8 @@ fun ControlMainScreen(
                         0 -> CommandCenterTab(
                             state = state,
                             controller = controller,
-                            onOpenDefaultAssistantSettings = onOpenDefaultAssistantSettings
+                            onOpenDefaultAssistantSettings = onOpenDefaultAssistantSettings,
+                            onLaunchFloatingCompanion = onLaunchFloatingCompanion
                         )
                         1 -> ToolExplorerTab(controller = controller, totalCount = state.totalToolCount)
                         2 -> ContextTelemetryTab(state = state, onRefresh = { controller.refreshDiagnostics() }, onRequestPermissions = onRequestPermissions)
@@ -218,7 +220,8 @@ private fun TopControlHeader(state: ControlUiState, onEmergencyToggle: () -> Uni
 private fun CommandCenterTab(
     state: ControlUiState,
     controller: ControlController,
-    onOpenDefaultAssistantSettings: () -> Unit
+    onOpenDefaultAssistantSettings: () -> Unit,
+    onLaunchFloatingCompanion: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
 
@@ -226,18 +229,23 @@ private fun CommandCenterTab(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Quick Background Listening & Default Assistant Bar
+        // Quick Floating Companion Orb, Background Listening & Active Session Bar
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             GlassChip(
-                label = if (state.backgroundListeningActive) "BG 'Hey Control': ON" else "Enable BG 'Hey Control'",
+                label = "Float Companion Orb",
+                selected = true,
+                onClick = onLaunchFloatingCompanion
+            )
+            GlassChip(
+                label = if (state.backgroundListeningActive) "BG 'Hey Control': ON" else "BG 'Hey Control'",
                 selected = state.backgroundListeningActive,
                 onClick = { controller.toggleBackgroundListening(!state.backgroundListeningActive) }
             )
             GlassChip(
-                label = if (state.followUpRemainingSeconds > 0) "Active (${state.followUpRemainingSeconds}s)" else "Set Default Assistant",
+                label = if (state.followUpRemainingSeconds > 0) "Active (${state.followUpRemainingSeconds}s)" else "Default Assistant",
                 selected = state.followUpRemainingSeconds > 0,
                 onClick = {
                     if (state.followUpRemainingSeconds > 0) controller.endFollowUpWindow()

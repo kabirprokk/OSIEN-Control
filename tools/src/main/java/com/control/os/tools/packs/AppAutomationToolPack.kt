@@ -201,6 +201,41 @@ object AppAutomationToolPack {
             else ToolResult.fail("Could not fill $ref. Ensure Accessibility Service is enabled.")
         }
 
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "agent.os.point_element",
+                name = "Point & Guide to On-Screen Element",
+                description = "Finds a visible button, icon, or input on the current screen and highlights it with a glowing visual pointer ring without clicking it.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                parameters = listOf(ToolParameter("target", ToolParameterType.STRING, "Element label or @eN ref", true)),
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("point", "where is", "show me", "guide", "highlight")
+            )
+        ) { ctx ->
+            val target = ctx.stringArg("target").trim()
+            val snap = ScreenIntelligenceBridge.accessibilityDelegate?.refreshScreen()
+                ?: ScreenIntelligenceBridge.screenState.value
+            val q = target.lowercase()
+            val match = snap.nodes.firstOrNull {
+                it.ref.equals(q, true) ||
+                    it.displayLabel.lowercase().contains(q) ||
+                    (it.text?.lowercase()?.contains(q) == true) ||
+                    (it.contentDescription?.lowercase()?.contains(q) == true)
+            }
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Pointing to '$target' on screen.")
+            if (match == null) {
+                ToolResult.fail("Could not find '$target' on the current screen.", "ELEMENT_NOT_FOUND")
+            } else {
+                ScreenIntelligenceBridge.showPointerCue(match.centerX, match.centerY, "Here: ${match.displayLabel}", isHandsAction = false)
+                ToolResult.ok(
+                    "Pointing to ${match.displayLabel} (${match.ref}) at (${match.centerX}, ${match.centerY}).",
+                    mapOf("ref" to match.ref, "x" to match.centerX, "y" to match.centerY),
+                    "It's right here: ${match.displayLabel}."
+                )
+            }
+        }
+
         // Screen Intelligence & Accessibility UI Automation (22 tools)
         tools += LambdaControlTool(
             ToolMetadata(

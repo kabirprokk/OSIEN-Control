@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                 updateState = updateState,
                 onRequestPermissions = { requestCorePermissions() },
                 onOpenDefaultAssistantSettings = { openDefaultAssistantSettings() },
+                onLaunchFloatingCompanion = { launchFloatingCompanion() },
                 onCheckForUpdate = { updateManager.checkForUpdate(silent = false) },
                 onInstallUpdate = { updateManager.downloadAndInstall() },
                 onSaveUpdateServerUrl = { updateManager.setServerUrl(it) }
@@ -131,6 +132,18 @@ class MainActivity : ComponentActivity() {
                 if (!cmd.isNullOrBlank()) controller.submitCommand(cmd)
             }
         }
+    }
+
+    private fun launchFloatingCompanion() {
+        if (!Settings.canDrawOverlays(this)) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:$packageName")
+            )
+            runCatching { startActivity(intent) }
+            return
+        }
+        startService(Intent(this, com.control.os.services.ControlOverlayService::class.java))
     }
 
     private fun openDefaultAssistantSettings() {

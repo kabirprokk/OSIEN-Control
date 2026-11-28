@@ -138,6 +138,9 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
             refNodeCache[key]
         } ?: return false
 
+        // Show glowing Hands touch ripple right at the element's screen position!
+        ScreenIntelligenceBridge.showPointerCue(info.centerX, info.centerY, "Hands: ${info.displayLabel}", isHandsAction = true)
+
         // 1. Try viewId / label semantic node click first
         val root = rootInActiveWindow
         if (root != null) {
@@ -202,12 +205,17 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
         val q = text.trim().lowercase()
         val matches = root.findAccessibilityNodeInfosByText(text)
         for (node in matches) {
-            if (clickSelfOrClickableParent(node)) return true
+            val r = Rect(); node.getBoundsInScreen(r)
+            if (clickSelfOrClickableParent(node)) {
+                ScreenIntelligenceBridge.showPointerCue(r.centerX(), r.centerY(), "Hands: $text", isHandsAction = true)
+                return true
+            }
         }
         val fuzzyNode = findNodeByTextOrDesc(root, q)
         if (fuzzyNode != null) {
-            if (clickSelfOrClickableParent(fuzzyNode)) return true
             val r = Rect(); fuzzyNode.getBoundsInScreen(r)
+            ScreenIntelligenceBridge.showPointerCue(r.centerX(), r.centerY(), "Hands: $text", isHandsAction = true)
+            if (clickSelfOrClickableParent(fuzzyNode)) return true
             if (r.centerX() > 0 || r.centerY() > 0) return tapCoordinates(r.centerX(), r.centerY())
         }
         return false

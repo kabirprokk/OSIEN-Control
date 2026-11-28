@@ -309,9 +309,12 @@ class HybridIntentRouter(
         if (lower.contains("storage") || lower.contains("disk space")) return step("device.info.storage_status")
         if (lower.contains("read notifications") || lower.contains("my notifications")) return step("comm.notifications.read_all")
 
-        // OSIEN Agent-OS Snapshot-and-Ref Commands (@e1, @e2...)
+        // OSIEN Agent-OS Snapshot-and-Ref & Visual Pointer Commands (Nūs-Companion style: Ask, Point, Guide, Act!)
         if (lower in setOf("snapshot", "snapshot screen", "screen snapshot", "show screen refs", "os snapshot")) {
             return step("agent.os.snapshot")
+        }
+        Regex("^(?:where\\s+is|point\\s+to|point\\s+at|show\\s+me\\s+where|highlight|guide\\s+me\\s+to)\\s+(?:the\\s+)?(.+)$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("agent.os.point_element", mapOf("target" to m.groupValues[1].trim()))
         }
         rxClickRef.find(clause)?.let { m ->
             return step("agent.os.click_ref", mapOf("ref" to m.groupValues[1]))
