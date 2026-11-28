@@ -80,8 +80,15 @@ class ParallelExecutionEngine(
                 async { executeSingleStep(plan.id, step, plan.rawCommand, offlineOnly, dryRun, isPreAuthorizedRoutine, confirmationCallback) }
             }.awaitAll()
 
-            val secondWave = dependent.map { step ->
-                executeSingleStep(plan.id, step, plan.rawCommand, offlineOnly, dryRun, isPreAuthorizedRoutine, confirmationCallback)
+            val secondWave = mutableListOf<ExecutionStep>()
+            for (step in dependent) {
+                // Wait for app launch or previous UI transition to settle before tapping/typing on screen!
+                if (!dryRun) {
+                    val prevWasAppLaunch = independent.any { it.toolId == "app.launch" || it.toolId.endsWith(".open") } ||
+                        secondWave.lastOrNull()?.let { it.toolId == "app.launch" || it.toolId.endsWith(".open") } == true
+                    delay(if (prevWasAppLaunch) 1350L else 450L)
+                }
+                secondWave += executeSingleStep(plan.id, step, plan.rawCommand, offlineOnly, dryRun, isPreAuthorizedRoutine, confirmationCallback)
             }
             firstWave + secondWave
         }

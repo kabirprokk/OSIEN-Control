@@ -1,8 +1,8 @@
-﻿{
-  "versionCode": 4,
-  "versionName": "1.3.0",
-  "sha256": "172a88ad69f46fa5503600c6290deffae70576e34ca04ebb4c725cb1e7373f2e",
-  "sizeBytes": 19177690,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.3.0/app-debug.apk",
-  "changelog": "Fixed speech cutoff with sentence stitching + OSIEN Agent-OS @e1/@e2 Accessibility Snapshot-Ref Observe-Act-Verify engine."
+{
+  "versionCode": 5,
+  "versionName": "1.4.0",
+  "sha256": "93349536702b233522d933c1d5663ae3a607337f3170e68e39943fbdd33af24a",
+  "sizeBytes": 69108393,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.4.0/app-debug.apk",
+  "changelog": "Fixed voice mic race conditions, sequential app+UI screen control, and added 100% local on-device MediaPipe LLM brain (zero APIs/credits)."
 }

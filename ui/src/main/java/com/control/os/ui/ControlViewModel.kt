@@ -13,7 +13,10 @@ import com.control.os.core.PermissionManager
 import com.control.os.core.PermissionStatusInfo
 import com.control.os.core.SecurityEngine
 import com.control.os.core.ToolCategory
+import com.control.os.intelligence.AgentOsLoopEngine
 import com.control.os.intelligence.HybridIntentRouter
+import com.control.os.intelligence.LocalLlmState
+import com.control.os.intelligence.OnDeviceLocalLlmEngine
 import com.control.os.intelligence.ParallelExecutionEngine
 import com.control.os.memory.AuditLogEntity
 import com.control.os.memory.MemoryEngine
@@ -58,6 +61,7 @@ data class ControlUiState(
     val auditLogs: List<AuditLogEntity> = emptyList(),
     val latencyStats: List<LatencyStats> = emptyList(),
     val permissions: List<PermissionStatusInfo> = emptyList(),
+    val localLlm: LocalLlmState = LocalLlmState(),
     val pendingConfirmationStep: ExecutionStep? = null
 )
 
@@ -72,7 +76,9 @@ class ControlController(
     val permissionManager: PermissionManager,
     val wakeWordEngine: HeyControlWakeWordEngine,
     val speechRecognizer: StreamingSpeechRecognizer,
-    val voiceEngine: ControlVoiceEngine
+    val voiceEngine: ControlVoiceEngine,
+    val localLlmEngine: OnDeviceLocalLlmEngine? = null,
+    val agentOsLoop: AgentOsLoopEngine? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -151,6 +157,11 @@ class ControlController(
             }
         }
 
+        scope.launch {
+            localLlmEngine?.state?.collect { llmSt ->
+                _uiState.update { it.copy(localLlm = llmSt) }
+            }
+        }
         scope.launch {
             contextEngine.snapshot.collect { snap ->
                 _uiState.update { it.copy(deviceContext = snap) }
@@ -466,6 +477,14 @@ class ControlController(
 
     fun searchTools(query: String, category: ToolCategory?): List<ControlTool> =
         registry.search(query, limit = 60, categoryFilter = category).map { it.tool }
+
+    fun downloadLocalAiBrain() {
+        localLlmEngine?.downloadDefaultModel()
+    }
+
+    fun loadLocalAiBrain() {
+        localLlmEngine?.loadModelAsync()
+    }
 
     fun addMemory(key: String, value: String, category: String = "preference") {
         scope.launch { memoryEngine.remember(key, value, category) }

@@ -5,9 +5,11 @@ import com.control.os.context.ContextEngine
 import com.control.os.core.PerformanceMonitor
 import com.control.os.core.PermissionManager
 import com.control.os.core.SecurityEngine
+import com.control.os.intelligence.AgentOsLoopEngine
 import com.control.os.intelligence.AutomationEngine
 import com.control.os.intelligence.ControlAutomationWorker
 import com.control.os.intelligence.HybridIntentRouter
+import com.control.os.intelligence.OnDeviceLocalLlmEngine
 import com.control.os.intelligence.ParallelExecutionEngine
 import com.control.os.memory.MemoryEngine
 import com.control.os.tools.ControlToolCatalog
@@ -55,7 +57,9 @@ class ControlApplication : Application() {
             )
         }
 
-        val router = HybridIntentRouter(registry, contextEngine, memoryEngine, performanceMonitor)
+        val localLlmEngine = OnDeviceLocalLlmEngine(this, registry)
+        val agentOsLoop = AgentOsLoopEngine(securityEngine, optionalBrain = localLlmEngine)
+        val router = HybridIntentRouter(registry, contextEngine, memoryEngine, performanceMonitor, cloudFallback = localLlmEngine)
         val executor = ParallelExecutionEngine(this, registry, securityEngine, memoryEngine, performanceMonitor)
         val wakeWordEngine = HeyControlWakeWordEngine(performanceMonitor)
         val speechRecognizer = StreamingSpeechRecognizer(this)
@@ -73,7 +77,9 @@ class ControlApplication : Application() {
             permissionManager = permissionManager,
             wakeWordEngine = wakeWordEngine,
             speechRecognizer = speechRecognizer,
-            voiceEngine = voiceEngine
+            voiceEngine = voiceEngine,
+            localLlmEngine = localLlmEngine,
+            agentOsLoop = agentOsLoop
         )
 
         ControlAutomationWorker.onScheduledCommand = { cmd ->
@@ -83,6 +89,7 @@ class ControlApplication : Application() {
         controller.startObservers()
         voiceEngine.initialize()
         contextEngine.start()
+        localLlmEngine.checkLocalModelStatus()
         updateManager = com.control.os.updater.ControlUpdateManager(this)
         updateManager.checkForUpdate(silent = true)
         appScope.launch { memoryEngine.warmUp() }

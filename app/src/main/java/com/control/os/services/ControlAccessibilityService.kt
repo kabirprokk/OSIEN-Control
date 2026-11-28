@@ -83,8 +83,9 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
 
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        val interactive = node.isClickable || node.isEditable || node.isScrollable || node.isCheckable
-        val hasLabel = !txt.isNullOrEmpty() || !desc.isNullOrEmpty() || !hint.isNullOrEmpty()
+        val isVisible = node.isVisibleToUser && rect.width() > 4 && rect.height() > 4
+        val interactive = isVisible && (node.isClickable || node.isEditable || node.isScrollable || node.isCheckable)
+        val hasLabel = isVisible && (!txt.isNullOrEmpty() || !desc.isNullOrEmpty() || !hint.isNullOrEmpty())
 
         if (interactive || hasLabel) {
             val ref = if (interactive) "@e${++refCounter[0]}" else ""

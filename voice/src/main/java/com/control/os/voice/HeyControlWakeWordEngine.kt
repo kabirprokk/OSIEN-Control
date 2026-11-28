@@ -108,11 +108,11 @@ class AcousticWakeWordDetector(
         val rms = sqrt(sumSq / length)
         val zcr = zeroCrossings.toDouble() / length
 
-        // Adaptive noise floor tracking during quiet frames
-        val threshold = noiseFloorRms * (2.6 - sensitivity * 1.1)
-        val isSpeech = rms > threshold && zcr in 0.02..0.38
+        // Adaptive noise floor tracking during quiet frames (strict threshold prevents random noise triggers)
+        val threshold = (noiseFloorRms * (3.4 - sensitivity * 1.1)).coerceAtLeast(650.0)
+        val isSpeech = rms > threshold && zcr in 0.03..0.32
         if (!isSpeech) {
-            noiseFloorRms = noiseFloorRms * 0.96 + rms.coerceAtLeast(80.0) * 0.04
+            noiseFloorRms = noiseFloorRms * 0.96 + rms.coerceAtLeast(140.0) * 0.04
         }
 
         val normalizedAmp = ((rms - noiseFloorRms).coerceAtLeast(0.0) / 4500.0).toFloat().coerceIn(0f, 1f)
@@ -127,23 +127,23 @@ class AcousticWakeWordDetector(
             if (score >= (1.0f - sensitivity * 0.45f)) {
                 triggered = "Hey Control"
                 confidence = score
-                cooldownFrames = 45 // ~900ms refractory period
+                cooldownFrames = 125 // ~2.5s refractory period
             }
         } else {
             if (isSpeech) {
                 speechFrames++
-                if (!inPeak && rms > threshold * 1.35) {
+                if (!inPeak && rms > threshold * 1.45) {
                     inPeak = true
                     syllablePeaks++
                 }
             } else {
                 inPeak = false
-                if (speechFrames in 12..60) {
-                    val requiredPeaks = if (shortWakeWordEnabled) 2 else 3
+                if (speechFrames in 18..65) {
+                    val requiredPeaks = if (shortWakeWordEnabled) 3 else 4
                     if (syllablePeaks >= requiredPeaks) {
-                        triggered = if (syllablePeaks >= 3) "Hey Control" else "Control"
-                        confidence = (0.70f + sensitivity * 0.25f).coerceAtMost(0.99f)
-                        cooldownFrames = 40
+                        triggered = if (syllablePeaks >= 4) "Hey Control" else "Control"
+                        confidence = (0.72f + sensitivity * 0.25f).coerceAtMost(0.99f)
+                        cooldownFrames = 125 // ~2.5s cooldown so ambient speech doesn't spam mic
                     }
                 }
                 speechFrames = 0

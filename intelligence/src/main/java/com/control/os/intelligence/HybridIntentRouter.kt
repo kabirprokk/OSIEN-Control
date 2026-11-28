@@ -93,12 +93,25 @@ class HybridIntentRouter(
         val (builtPlan, routingMs) = performanceMonitor.measure("intent_routing") {
             val clauses = decomposeMultiCommand(cleaned)
             if (clauses.size > 1) {
-                val steps = clauses.mapNotNull { clause -> resolveSingleClause(clause) }
-                if (steps.isNotEmpty()) {
+                val rawSteps = clauses.mapNotNull { clause -> resolveSingleClause(clause) }
+                // Smart dependency chaining: if an app launch is followed by UI tap/type/scroll actions,
+                // chain them sequentially so the app finishes opening before CONTROL taps or types!
+                val chained = mutableListOf<ExecutionStep>()
+                var lastAppOrUiId: String? = null
+                for (st in rawSteps) {
+                    val isAppOpen = st.toolId == "app.launch" || st.toolId.endsWith(".open")
+                    val isUiAction = st.toolId.startsWith("ui.") || st.toolId.startsWith("agent.os.")
+                    val nextStep = if (isUiAction && lastAppOrUiId != null) {
+                        st.copy(dependsOn = listOf(lastAppOrUiId!!))
+                    } else st
+                    chained += nextStep
+                    if (isAppOpen || isUiAction) lastAppOrUiId = nextStep.id
+                }
+                if (chained.isNotEmpty()) {
                     ExecutionPlan(
                         rawCommand = rawCommand,
                         routingTier = CommandRoutingTier.TIER_2_CONTEXTUAL_PLANNER,
-                        steps = steps,
+                        steps = chained,
                         confidence = 0.92f
                     )
                 } else {
@@ -119,9 +132,9 @@ class HybridIntentRouter(
             }
         }
 
-        val finalPlan = if (!offlineOnly && builtPlan.confidence < 0.45f && cloudFallback != null) {
+        // Local On-Device MediaPipe LLM Brain (works 100% offline — even when offlineOnly=true!)
+        val finalPlan = if (builtPlan.confidence < 0.70f && cloudFallback != null) {
             cloudFallback.planComplexCommand(cleaned, contextEngine?.summarizeContext().orEmpty())
-                ?.copy(routingTier = CommandRoutingTier.TIER_3_CLOUD_REASONING)
                 ?: builtPlan
         } else {
             builtPlan
@@ -327,6 +340,23 @@ class HybridIntentRouter(
             return step("ui.screen.inspect")
         }
         if (lower.contains("close popup") || lower.contains("dismiss popup")) return step("ui.global.dismiss_popup")
+
+        // Direct Smart Multi-App Intents (YouTube, Spotify, Maps, Amazon, Flipkart)
+        Regex("^(?:search|play|watch)\\s+(.+?)\\s+(?:on|in)\\s+youtube$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.youtube.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:play|search)\\s+(.+?)\\s+(?:on|in)\\s+spotify$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.spotify.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:navigate|directions|take\\s+me|route)\\s+(?:to\\s+)?(.+)$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.maps.navigate_drive", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:search|buy|find)\\s+(.+?)\\s+(?:on|in)\\s+amazon$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.amazon.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:search|buy|find)\\s+(.+?)\\s+(?:on|in)\\s+flipkart$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.flipkart.search", mapOf("query" to m.groupValues[1].trim()))
+        }
 
         // Open / Launch app (uses intelligent fuzzy + semantic ContextEngine.resolveApp)
         rxOpenApp.find(clause)?.let { m ->
