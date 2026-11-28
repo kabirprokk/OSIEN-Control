@@ -140,16 +140,18 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
         // 1. Try viewId / label semantic node click first
         val root = rootInActiveWindow
         if (root != null) {
-            if (!info.viewId.isNullOrBlank()) {
-                val byId = root.findAccessibilityNodeInfosByViewId(info.viewId)
+            val vid = info.viewId
+            if (!vid.isNullOrBlank()) {
+                val byId = root.findAccessibilityNodeInfosByViewId(vid)
                 val matched = byId.firstOrNull { n ->
                     val r = Rect(); n.getBoundsInScreen(r)
                     kotlin.math.abs(r.centerX() - info.centerX) < 30 && kotlin.math.abs(r.centerY() - info.centerY) < 30
                 } ?: byId.firstOrNull()
                 if (matched != null && clickSelfOrClickableParent(matched)) return true
             }
-            if (!info.text.isNullOrBlank()) {
-                val byText = root.findAccessibilityNodeInfosByText(info.text)
+            val txt = info.text
+            if (!txt.isNullOrBlank()) {
+                val byText = root.findAccessibilityNodeInfosByText(txt)
                 if (byText.any { clickSelfOrClickableParent(it) }) return true
             }
         }
