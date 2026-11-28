@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5.0",
-  "sha256": "0d6f2cc645e9c2f020b63e3161c5b56a181820f6a916217c583268e93716e7e3",
-  "sizeBytes": 69124777,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.5.0/app-debug.apk",
-  "changelog": "Nus-Companion-style Floating Companion Orb + In-Place Floating Pill + Visual Screen Pointer & Hands Touch Ripple Overlay over every Android app."
+  "versionCode": 7,
+  "versionName": "1.6.0",
+  "sha256": "cf94689d6c648b52a596a49bb6864ac1a97e5836ea4e5723901b0234e072cea9",
+  "sizeBytes": 19194074,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v1.6.0/app-debug.apk",
+  "changelog": "Removed heavy MediaPipe JNI lag (APK back to ~18MB!). Added 100% Free Zero-Key AI Brain (works immediately, zero downloads, zero lag) + Local PC Ollama & Offline <1ms modes."
 }

@@ -574,27 +574,25 @@ private fun MemoryAndSecurityTab(
         item {
             GlassPanel(modifier = Modifier.fillMaxWidth(), elevated = true) {
                 Column {
-                    Text("100% Local On-Device AI Brain (Zero API / Zero Limits)", color = GlassPalette.SilverPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Zero-Lag Free AI Brain (No Heavy Model Download)", color = GlassPalette.SilverPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Spacer(Modifier.height(4.dp))
-                    Text(state.localLlm.modelName, color = GlassPalette.LuminousIce, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    Text(state.localLlm.statusMessage, color = GlassPalette.SilverSecondary, fontSize = 11.sp)
-                    if (state.localLlm.isDownloading) {
-                        Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { state.localLlm.downloadProgress },
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
-                            color = GlassPalette.AccentSuccess,
-                            trackColor = Color(0x24FFFFFF)
-                        )
-                    }
+                    Text(state.localLlm.statusMessage, color = GlassPalette.LuminousIce, fontSize = 11.sp)
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!state.localLlm.isDownloaded && !state.localLlm.isDownloading) {
-                            GlassChip(label = "Download Local AI (~500 MB)", selected = true, onClick = { controller.downloadLocalAiBrain() })
-                        } else if (state.localLlm.isDownloaded && !state.localLlm.isLoaded) {
-                            GlassChip(label = "Load Local AI Brain", selected = true, onClick = { controller.loadLocalAiBrain() })
-                        } else if (state.localLlm.isLoaded) {
-                            GlassChip(label = "Local AI ACTIVE (Offline)", selected = true, onClick = {})
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.control.os.intelligence.AiBrainMode.entries.forEach { mode ->
+                            GlassChip(
+                                label = when (mode) {
+                                    com.control.os.intelligence.AiBrainMode.FREE_ZERO_KEY -> "Free Zero-Key AI"
+                                    com.control.os.intelligence.AiBrainMode.LOCAL_OLLAMA_PC -> "Local PC Ollama"
+                                    com.control.os.intelligence.AiBrainMode.GROQ_FREE -> "Groq Free"
+                                    com.control.os.intelligence.AiBrainMode.OFFLINE_NATIVE -> "Offline <1ms"
+                                },
+                                selected = state.localLlm.mode == mode,
+                                onClick = { controller.selectAiBrainMode(mode) }
+                            )
                         }
                     }
                 }

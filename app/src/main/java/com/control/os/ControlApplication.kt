@@ -89,7 +89,6 @@ class ControlApplication : Application() {
         controller.startObservers()
         voiceEngine.initialize()
         contextEngine.start()
-        localLlmEngine.checkLocalModelStatus()
         updateManager = com.control.os.updater.ControlUpdateManager(this)
         updateManager.checkForUpdate(silent = true)
         appScope.launch { memoryEngine.warmUp() }

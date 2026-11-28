@@ -32,7 +32,6 @@ dependencies {
     api(project(":tools"))
     implementation(libs.okhttp)
     implementation(libs.androidx.work.runtime.ktx)
-    implementation(libs.mediapipe.tasks.genai)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

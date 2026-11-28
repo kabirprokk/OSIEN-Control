@@ -14,6 +14,7 @@ import com.control.os.core.PermissionStatusInfo
 import com.control.os.core.SecurityEngine
 import com.control.os.core.ToolCategory
 import com.control.os.intelligence.AgentOsLoopEngine
+import com.control.os.intelligence.AiBrainMode
 import com.control.os.intelligence.HybridIntentRouter
 import com.control.os.intelligence.LocalLlmState
 import com.control.os.intelligence.OnDeviceLocalLlmEngine
@@ -478,12 +479,8 @@ class ControlController(
     fun searchTools(query: String, category: ToolCategory?): List<ControlTool> =
         registry.search(query, limit = 60, categoryFilter = category).map { it.tool }
 
-    fun downloadLocalAiBrain() {
-        localLlmEngine?.downloadDefaultModel()
-    }
-
-    fun loadLocalAiBrain() {
-        localLlmEngine?.loadModelAsync()
+    fun selectAiBrainMode(mode: AiBrainMode, endpoint: String = mode.defaultEndpoint, apiKey: String = "") {
+        localLlmEngine?.selectMode(mode, endpoint, apiKey)
     }
 
     fun addMemory(key: String, value: String, category: String = "preference") {
