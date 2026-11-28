@@ -69,7 +69,7 @@ class ControlUpdateManager(private val context: Context) {
                 val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    val body = resp.body?.string().orEmpty()
+                    val body = resp.body?.string().orEmpty().trimStart('\uFEFF').trim()
                     val json = JSONObject(body)
                     val remoteCode = json.optInt("versionCode", BuildConfig.VERSION_CODE)
                     val remoteName = json.optString("versionName", BuildConfig.VERSION_NAME)
@@ -191,7 +191,7 @@ class ControlUpdateManager(private val context: Context) {
     }
 
     companion object {
-        // Default points to your PC's local Wi-Fi OTA server (editable anytime in CONTROL Settings)
-        const val DEFAULT_OTA_URL = "http://192.168.1.88:8787/version.json"
+        // Global HTTPS OTA manifest hosted on GitHub Releases (works on Wi-Fi & 4G/5G without firewall!)
+        const val DEFAULT_OTA_URL = "https://raw.githubusercontent.com/kabirprokk/OSIEN-Control/main/version.json"
     }
 }
