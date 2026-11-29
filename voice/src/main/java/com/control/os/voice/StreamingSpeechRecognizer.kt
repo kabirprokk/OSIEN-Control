@@ -251,8 +251,8 @@ class StreamingSpeechRecognizer(private val context: Context?) {
         SpeechRecognizer.ERROR_AUDIO -> "Mic busy — tap orb to speak."
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow Microphone permission."
         SpeechRecognizer.ERROR_NETWORK -> "Check internet connection for voice."
-        SpeechRecognizer.ERROR_NO_MATCH -> "Listening ready — tap orb or say 'Hey Control'."
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening ready — tap orb or say 'Hey Control'."
+        SpeechRecognizer.ERROR_NO_MATCH -> "No speech heard. Tap the orb to try again."
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Listening timed out. Tap the orb to try again."
         else -> "Opening system voice input…"
     }
 }

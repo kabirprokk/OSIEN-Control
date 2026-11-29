@@ -167,7 +167,10 @@ private fun VoiceOverlaySheet(
                     Spacer(Modifier.height(8.dp))
 
                     Text(
-                        text = state.liveTranscript.ifBlank { "Listening… speak your command" },
+                        text = state.liveTranscript.ifBlank {
+                            if (state.isListening) "Listening… speak your command"
+                            else "Tap the orb to speak"
+                        },
                         color = GlassPalette.SilverPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
