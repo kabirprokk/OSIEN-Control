@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.sqrt
@@ -74,10 +75,6 @@ class AcousticWakeWordDetector(
 ) {
     private var noiseFloorRms = 160.0
     private var speechFrames = 0
-    private var silenceFramesAfterSpeech = 0
-    private var syllablePeaks = 0
-    private var inPeak = false
-    private var currentPeakRms = 0.0
     private var cooldownFrames = 0
 
     data class FrameAnalysis(
@@ -128,43 +125,16 @@ class AcousticWakeWordDetector(
         } else {
             if (isSpeech) {
                 speechFrames++
-                silenceFramesAfterSpeech = 0
-                if (!inPeak && rms > threshold * 1.25) {
-                    inPeak = true
-                    currentPeakRms = rms
-                    syllablePeaks++
-                } else if (inPeak) {
-                    if (rms > currentPeakRms) currentPeakRms = rms
-                    if (rms < currentPeakRms * 0.62) {
-                        inPeak = false
-                        currentPeakRms = 0.0
-                    }
-                }
-                // Require at least 2 distinct syllable peaks across ~320ms+ ("Hey Con-trol") so single clicks/beeps never fire!
-                if (speechFrames >= 16 && syllablePeaks >= 2) {
-                    triggered = "Hey Control"
-                    confidence = (0.80f + sensitivity * 0.18f).coerceAtMost(0.99f)
-                    cooldownFrames = 85 // ~1.7s post-trigger guard
+                // Hand the mic to speech recognition near speech onset. The transcript,
+                // never this acoustic gate, decides whether "Hey Control" was said.
+                if (speechFrames >= 4) {
+                    triggered = "Speech candidate"
+                    confidence = 0f
+                    cooldownFrames = 85
                     speechFrames = 0
-                    syllablePeaks = 0
-                    inPeak = false
                 }
             } else {
-                inPeak = false
-                currentPeakRms = 0.0
-                if (speechFrames > 0) {
-                    silenceFramesAfterSpeech++
-                    if (silenceFramesAfterSpeech >= 5) {
-                        if (speechFrames in 14..75 && syllablePeaks >= 2) {
-                            triggered = "Hey Control"
-                            confidence = 0.86f
-                            cooldownFrames = 85
-                        }
-                        speechFrames = 0
-                        syllablePeaks = 0
-                        silenceFramesAfterSpeech = 0
-                    }
-                }
+                speechFrames = 0
             }
         }
 
@@ -172,12 +142,8 @@ class AcousticWakeWordDetector(
         return FrameAnalysis(normalizedAmp, isSpeech, triggered, confidence, elapsedMs)
     }
 
-    fun reset(initialCooldownFrames: Int = 55) {
+    fun reset(initialCooldownFrames: Int = 0) {
         speechFrames = 0
-        silenceFramesAfterSpeech = 0
-        syllablePeaks = 0
-        inPeak = false
-        currentPeakRms = 0.0
         cooldownFrames = initialCooldownFrames
     }
 }
@@ -240,8 +206,7 @@ class HeyControlWakeWordEngine(
         detector.reset()
         audioRecord = record
         runCatching { record.startRecording() }.onFailure {
-            runCatching { record.release() }
-            audioRecord = null
+            stop()
             return false
         }
         _isRunning.value = true
@@ -273,7 +238,10 @@ class HeyControlWakeWordEngine(
                         break
                     }
                 } else if (read < 0) {
+                    stop()
                     break
+                } else {
+                    delay(20L)
                 }
             }
         }

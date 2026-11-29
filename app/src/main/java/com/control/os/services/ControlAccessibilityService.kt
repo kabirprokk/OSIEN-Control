@@ -374,11 +374,14 @@ class ControlAccessibilityService : AccessibilityService(), AccessibilityActionD
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         val setOk = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        // Automatically trigger keyboard Enter/Search submit on API 30+ so search bars immediately execute!
-        if (Build.VERSION.SDK_INT >= 30) {
-            target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        }
         return setOk
+    }
+
+    override fun submitInput(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable } ?: return false
+        return focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     override fun scroll(direction: String): Boolean {

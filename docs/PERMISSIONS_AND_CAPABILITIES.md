@@ -7,14 +7,14 @@ CONTROL follows strict least-privilege and Android security boundaries. Permissi
 ### Runtime Permissions
 | Permission | Purpose | Graceful Fallback if Denied |
 |---|---|---|
-| `RECORD_AUDIO` | Wake word (`"Hey Control"`) & streaming voice commands | Text command bar & quick actions remain 100% functional |
+| `RECORD_AUDIO` | Voice commands after the user opens a Speak shortcut | Text command bar & quick actions remain available |
 | `CALL_PHONE` | Direct phone call execution | Falls back to `ACTION_DIAL` (opens dialer pre-filled) |
 | `READ_CONTACTS` | Resolves contact names (`"Rahul"`) for calls/WhatsApp/SMS | Accepts phone numbers or learned memory aliases |
 | `READ_CALL_LOG` | Missed/recent call queries and redial | Reports permission required cleanly |
 | `READ_CALENDAR` / `WRITE_CALENDAR` | Upcoming event queries & direct event creation | Falls back to `ACTION_INSERT` calendar intent |
 | `CAMERA` | Rear LED flashlight torch control | Reports hardware/permission status |
 | `ACCESS_FINE_LOCATION` | Local weather & nearby discovery | Uses default/explicit city coordinates |
-| `POST_NOTIFICATIONS` | Persistent always-ready status & reminders | In-app execution timeline remains active |
+| `POST_NOTIFICATIONS` | Optional persistent Speak shortcut & reminders | Main mic, floating orb, and assistant gesture remain available |
 | `BLUETOOTH_CONNECT` | Lists paired Bluetooth devices | Opens system Bluetooth settings directly |
 | `READ_MEDIA_*` | Queries MediaStore photos, screenshots, videos, audio | Scoped file operations remain available |
 

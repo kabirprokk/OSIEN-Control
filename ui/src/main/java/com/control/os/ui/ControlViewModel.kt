@@ -4,7 +4,9 @@ import android.Manifest
 import com.control.os.context.ContextEngine
 import com.control.os.context.DeviceContextSnapshot
 import com.control.os.core.AssistantState
+import com.control.os.core.CommandRoutingTier
 import com.control.os.core.ControlTool
+import com.control.os.core.ExecutionPlan
 import com.control.os.core.ExecutionReport
 import com.control.os.core.ExecutionStep
 import com.control.os.core.LatencyStats
@@ -13,6 +15,7 @@ import com.control.os.core.PermissionManager
 import com.control.os.core.PermissionStatusInfo
 import com.control.os.core.SecurityEngine
 import com.control.os.core.ToolCategory
+import com.control.os.core.ToolRiskLevel
 import com.control.os.intelligence.AgentOsLoopEngine
 import com.control.os.intelligence.AiBrainMode
 import com.control.os.intelligence.HybridIntentRouter
@@ -29,6 +32,7 @@ import com.control.os.voice.SpeechEvent
 import com.control.os.voice.StreamingSpeechRecognizer
 import com.control.os.voice.VoiceProvider
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -37,22 +41,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
 
 data class ControlUiState(
     val assistantState: AssistantState = AssistantState.IDLE,
     val liveTranscript: String = "",
-    val lastSummary: String = "CONTROL ready. Say \"Hey Control\" or tap the orb to speak.",
+    val lastSummary: String = "CONTROL ready. Tap the mic or a Speak shortcut to begin.",
     val lastRoutingTier: String = "",
     val lastLatencyMs: Double = 0.0,
     val activeSteps: List<ExecutionStep> = emptyList(),
     val audioAmplitude: Float = 0f,
     val isListening: Boolean = false,
-    val continuousListening: Boolean = true,
-    val wakeWordActive: Boolean = false,
-    val backgroundListeningActive: Boolean = false,
-    val followUpRemainingSeconds: Int = 0,
-    val wakeWordSensitivity: Float = 0.65f,
-    val shortWakeWordEnabled: Boolean = true,
+    val readyShortcutActive: Boolean = false,
     val offlineOnly: Boolean = false,
     val emergencyStopped: Boolean = false,
     val voiceProvider: VoiceProvider = VoiceProvider.LOCAL_NEURAL_MALE,
@@ -98,7 +99,7 @@ class ControlController(
     private var onRequestMicPermission: (() -> Unit)? = null
 
     @Volatile
-    private var onToggleBackgroundService: ((Boolean) -> Unit)? = null
+    private var onToggleReadyShortcut: ((Boolean) -> Unit)? = null
 
     @Volatile
     private var onLaunchVoiceOverlay: (() -> Unit)? = null
@@ -106,17 +107,8 @@ class ControlController(
     @Volatile
     private var onLaunchSystemSpeechFallback: (() -> Unit)? = null
 
-    @Volatile
-    private var inBackgroundWakeVerifyMode: Boolean = false
-
-    @Volatile
-    private var activeFollowUpUntilMs: Long = 0L
-
-    private var followUpTickerJob: kotlinx.coroutines.Job? = null
-
-    companion object {
-        const val FOLLOW_UP_WINDOW_MS = 30_000L
-    }
+    private val confirmationMutex = Mutex()
+    @Volatile private var pendingConfirmation: CompletableDeferred<Boolean>? = null
 
     fun attachHapticCallback(cb: () -> Unit) {
         onHapticFeedback = cb
@@ -124,24 +116,18 @@ class ControlController(
 
     fun attachPlatformCallbacks(
         requestMicPermission: () -> Unit,
-        toggleBackgroundService: (Boolean) -> Unit,
+        toggleReadyShortcut: (Boolean) -> Unit,
         launchVoiceOverlay: () -> Unit,
         launchSystemSpeechFallback: () -> Unit = {}
     ) {
         onRequestMicPermission = requestMicPermission
-        onToggleBackgroundService = toggleBackgroundService
+        onToggleReadyShortcut = toggleReadyShortcut
         onLaunchVoiceOverlay = launchVoiceOverlay
         onLaunchSystemSpeechFallback = launchSystemSpeechFallback
     }
 
     fun startObservers() {
         speechRecognizer.onSpeechBargeIn = { voiceEngine.stop() }
-        speechRecognizer.onSessionEnded = {
-            // Siri/Gemini behavior: Do NOT endlessly cycle SpeechRecognizer ON/OFF!
-            // Instead, wait 1.1s for speaker/beep echo to clear and silently re-arm "Hey Control" wake-word standby
-            // with multi-attempt retry so AudioRecord NEVER fails to re-acquire the mic after several uses!
-            rearmWakeWordStandby()
-        }
 
         scope.launch {
             localLlmEngine?.state?.collect { llmSt ->
@@ -174,32 +160,6 @@ class ControlController(
             }
         }
         scope.launch {
-            wakeWordEngine.amplitude.collect { amp ->
-                if ((_uiState.value.wakeWordActive || _uiState.value.backgroundListeningActive) && !_uiState.value.isListening) {
-                    _uiState.update { it.copy(audioAmplitude = amp) }
-                }
-            }
-        }
-        scope.launch {
-            wakeWordEngine.triggers.collect { trigger ->
-                // Stage 1 -> Stage 2 clean mic handoff: release AudioRecord BEFORE starting SpeechRecognizer!
-                wakeWordEngine.stop()
-                inBackgroundWakeVerifyMode = _uiState.value.backgroundListeningActive
-                onHapticFeedback?.invoke()
-                voiceEngine.stop()
-                _uiState.update {
-                    it.copy(
-                        assistantState = AssistantState.LISTENING,
-                        liveTranscript = "${trigger.phrase}… (${"%.1f".format(trigger.detectionLatencyMs)}ms)"
-                    )
-                }
-                speechRecognizer.startListening(
-                    continuous = false,
-                    preferOffline = _uiState.value.offlineOnly
-                )
-            }
-        }
-        scope.launch {
             speechRecognizer.events.collect { ev ->
                 when (ev) {
                     SpeechEvent.ListeningStarted -> _uiState.update {
@@ -208,87 +168,36 @@ class ControlController(
                     is SpeechEvent.RmsChanged -> _uiState.update { it.copy(audioAmplitude = ev.normalizedRms) }
                     is SpeechEvent.PartialResult -> {
                         val partial = ev.text
-                        // If in background standby and user already spoke "Hey Control", pop the overlay immediately!
-                        if (inBackgroundWakeVerifyMode && wakeWordEngine.extractZeroPauseCommand(partial) != null) {
-                            inBackgroundWakeVerifyMode = false
-                            onHapticFeedback?.invoke()
-                            onLaunchVoiceOverlay?.invoke()
-                        }
                         _uiState.update {
                             it.copy(liveTranscript = partial, assistantState = AssistantState.UNDERSTANDING)
                         }
                     }
                     is SpeechEvent.FinalResult -> {
                         val spokenText = ev.text.trim()
-                        val wasWakeTriggered = inBackgroundWakeVerifyMode
-                        inBackgroundWakeVerifyMode = false
                         _uiState.update { it.copy(liveTranscript = spokenText, isListening = false) }
 
-                        // Allow user to end the 30-second follow-up session naturally by voice
                         val normEnd = spokenText.lowercase()
                         if (normEnd in setOf("stop listening", "done", "that's all", "thats all", "cancel", "sleep", "bye control")) {
-                            endFollowUpWindow()
-                            _uiState.update { it.copy(assistantState = AssistantState.IDLE, lastSummary = "Standing by for 'Hey Control'.") }
+                            _uiState.update { it.copy(assistantState = AssistantState.IDLE, lastSummary = "Voice input closed.") }
                             return@collect
                         }
 
-                        // Strip wake phrase if present ("Hey Control, open WhatsApp" -> "open WhatsApp")
                         val stripped = wakeWordEngine.extractZeroPauseCommand(spokenText)
-                        if (wasWakeTriggered) {
-                            // CRITICAL FIX: When triggered by background AudioRecord VAD, ONLY activate if the user
-                            // actually spoke "Hey Control" / "Control"! Never execute random ambient room conversation!
-                            when {
-                                stripped == null -> {
-                                    // Ambient speech without wake word -> ignore silently and re-arm standby!
-                                    _uiState.update { it.copy(assistantState = AssistantState.IDLE, liveTranscript = "") }
-                                    rearmWakeWordStandby()
-                                }
-                                stripped.isBlank() -> {
-                                    // User said bare "Hey Control" -> vibrate, pop overlay, and listen for command!
-                                    onHapticFeedback?.invoke()
-                                    onLaunchVoiceOverlay?.invoke()
-                                    _uiState.update {
-                                        it.copy(
-                                            assistantState = AssistantState.LISTENING,
-                                            lastSummary = "Listening… speak your command"
-                                        )
-                                    }
-                                    startDirectVoiceCommand()
-                                }
-                                else -> {
-                                    // User said "Hey Control, <command>" -> pop overlay & execute immediately!
-                                    onHapticFeedback?.invoke()
-                                    onLaunchVoiceOverlay?.invoke()
-                                    submitCommand(stripped, speakResponse = true)
-                                }
-                            }
-                        } else {
-                            // Direct user-initiated voice tap (Main Orb, Floating Companion Orb, or Power Button Assistant)
-                            when {
-                                stripped != null && stripped.isBlank() -> {
-                                    // User tapped orb and said "Hey Control" -> keep listening for actual command
-                                    startDirectVoiceCommand()
-                                }
-                                stripped != null && stripped.isNotBlank() -> {
-                                    submitCommand(stripped, speakResponse = true)
-                                }
-                                else -> {
-                                    submitCommand(spokenText, speakResponse = true)
-                                }
-                            }
+                        when {
+                            stripped != null && stripped.isBlank() -> startDirectVoiceCommand()
+                            stripped != null -> submitCommand(stripped, speakResponse = true)
+                            else -> submitCommand(spokenText, speakResponse = true)
                         }
                     }
                     is SpeechEvent.Error -> {
-                        val wasBgVerify = inBackgroundWakeVerifyMode
-                        inBackgroundWakeVerifyMode = false
                         _uiState.update {
                             it.copy(
                                 isListening = false,
-                                assistantState = if (wasBgVerify) AssistantState.IDLE else AssistantState.ERROR,
-                                lastSummary = if (wasBgVerify) it.lastSummary else ev.message
+                                assistantState = AssistantState.ERROR,
+                                lastSummary = ev.message
                             )
                         }
-                        if (!wasBgVerify && ev.fallbackRecommended) {
+                        if (ev.fallbackRecommended) {
                             onLaunchSystemSpeechFallback?.invoke()
                         }
                     }
@@ -300,7 +209,7 @@ class ControlController(
         }
     }
 
-    fun submitCommand(raw: String, speakResponse: Boolean = true, openFollowUpAfter: Boolean = false) {
+    fun submitCommand(raw: String, speakResponse: Boolean = true) {
         val text = raw.trim()
         if (text.isEmpty()) return
         scope.launch {
@@ -308,7 +217,8 @@ class ControlController(
             val plan = router.route(text, offlineOnly = _uiState.value.offlineOnly)
             val report: ExecutionReport = executor.executePlan(
                 plan = plan,
-                offlineOnly = _uiState.value.offlineOnly
+                offlineOnly = _uiState.value.offlineOnly,
+                confirmationCallback = { step -> requestConfirmation(step) }
             )
             _uiState.update {
                 it.copy(
@@ -324,67 +234,71 @@ class ControlController(
                 _uiState.update { it.copy(assistantState = AssistantState.SPEAKING) }
                 voiceEngine.speak(report.spokenSummary, offlineOnly = _uiState.value.offlineOnly)
                 var waitedMs = 0L
-                while (voiceEngine.isSpeaking.value && waitedMs < 5000L) {
+                while (voiceEngine.isSpeaking.value && waitedMs < 30_000L) {
                     delay(180L)
                     waitedMs += 180L
                 }
+                if (voiceEngine.isSpeaking.value) voiceEngine.stop()
             }
-            _uiState.update { it.copy(assistantState = AssistantState.IDLE) }
+            _uiState.update { it.copy(assistantState = if (report.allSucceeded) AssistantState.COMPLETED else AssistantState.ERROR) }
             // Silently re-arm "Hey Control" wake-word standby (NO annoying auto-reopen SpeechRecognizer beep loop!)
-            rearmWakeWordStandby()
         }
     }
 
-    /**
-     * Reliably re-arms the silent "Hey Control" AudioRecord wake listener after SpeechRecognizer or TTS finishes.
-     * Retries up to 4 times across 2.5 seconds in case the Android audio HAL takes a moment to release the mic,
-     * ensuring the wake word works unlimited times without ever dying!
-     */
-    private fun rearmWakeWordStandby() {
-        if (!_uiState.value.backgroundListeningActive && !_uiState.value.wakeWordActive) return
-        if (securityEngine.isEmergencyStopped()) return
-        scope.launch {
-            for (waitMs in listOf(900L, 600L, 800L, 1200L)) {
-                delay(waitMs)
-                if (_uiState.value.isListening || voiceEngine.isSpeaking.value) return@launch
-                if (wakeWordEngine.isRunning.value) return@launch
-                inBackgroundWakeVerifyMode = false
-                if (wakeWordEngine.start()) {
-                    return@launch
-                }
-            }
+    private suspend fun requestConfirmation(step: ExecutionStep): Boolean {
+        if (step.riskLevel == ToolRiskLevel.CRITICAL) {
+            _uiState.update { it.copy(lastSummary = "${step.toolName} needs biometric or PIN confirmation, which is not configured.") }
+            return false
+        }
+        confirmationMutex.lock()
+        try {
+            val response = CompletableDeferred<Boolean>()
+            pendingConfirmation = response
+            _uiState.update { it.copy(pendingConfirmationStep = step) }
+            return withTimeoutOrNull(60_000L) { response.await() } ?: false
+        } finally {
+            pendingConfirmation = null
+            _uiState.update { it.copy(pendingConfirmationStep = null) }
+            confirmationMutex.unlock()
         }
     }
 
-    private fun startFollowUpWindow() {
-        activeFollowUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS
-        followUpTickerJob?.cancel()
-        followUpTickerJob = scope.launch {
-            while (true) {
-                val remMs = activeFollowUpUntilMs - System.currentTimeMillis()
-                if (remMs <= 0L) {
-                    _uiState.update { it.copy(followUpRemainingSeconds = 0) }
-                    if (!_uiState.value.isListening && (_uiState.value.backgroundListeningActive || _uiState.value.wakeWordActive)) {
-                        inBackgroundWakeVerifyMode = false
-                        wakeWordEngine.start()
-                    }
-                    break
-                }
-                _uiState.update { it.copy(followUpRemainingSeconds = ((remMs + 999) / 1000).toInt()) }
-                delay(1000L)
-            }
-        }
-    }
-
-    fun endFollowUpWindow() {
-        activeFollowUpUntilMs = 0L
-        followUpTickerJob?.cancel()
-        _uiState.update { it.copy(followUpRemainingSeconds = 0) }
-        speechRecognizer.stopListening()
+    fun resolveConfirmation(approved: Boolean) {
+        pendingConfirmation?.complete(approved)
     }
 
     fun runToolDirectly(tool: ControlTool) {
-        submitCommand(tool.metadata.name, speakResponse = false)
+        runToolDirectly(tool, emptyMap())
+    }
+
+    fun runToolDirectly(tool: ControlTool, args: Map<String, String>) {
+        scope.launch {
+            val plan = ExecutionPlan(
+                rawCommand = tool.metadata.name,
+                routingTier = CommandRoutingTier.TIER_0_CACHED_DETERMINISTIC,
+                steps = listOf(ExecutionStep(
+                    toolId = tool.metadata.id,
+                    toolName = tool.metadata.name,
+                    args = args,
+                    riskLevel = tool.metadata.riskLevel
+                ))
+            )
+            val report = executor.executePlan(
+                plan = plan,
+                offlineOnly = _uiState.value.offlineOnly,
+                confirmationCallback = { step -> requestConfirmation(step) }
+            )
+            _uiState.update {
+                it.copy(
+                    assistantState = if (report.allSucceeded) AssistantState.COMPLETED else AssistantState.ERROR,
+                    lastSummary = report.summary,
+                    lastRoutingTier = plan.routingTier.label,
+                    lastLatencyMs = report.totalLatencyMs,
+                    activeSteps = report.completedSteps,
+                    auditLogs = memoryEngine.recentAuditLogs(40)
+                )
+            }
+        }
     }
 
     /**
@@ -392,11 +306,15 @@ class ControlController(
      * Automatically checks RECORD_AUDIO permission and releases AudioRecord before opening SpeechRecognizer.
      */
     fun toggleListening() {
-        if (_uiState.value.isListening) {
+        if (_uiState.value.isListening || speechRecognizer.isListening.value) {
             speechRecognizer.stopListening()
             return
         }
         startDirectVoiceCommand()
+    }
+
+    fun stopVoiceInput() {
+        speechRecognizer.stopListening()
     }
 
     fun startDirectVoiceCommand() {
@@ -412,7 +330,6 @@ class ControlController(
         }
         // Release AudioRecord first so SpeechRecognizer never hits ERROR_AUDIO / mic conflict
         wakeWordEngine.stop()
-        inBackgroundWakeVerifyMode = false
         onHapticFeedback?.invoke()
         voiceEngine.stop()
         speechRecognizer.startListening(
@@ -421,41 +338,25 @@ class ControlController(
         )
     }
 
-    fun toggleBackgroundListening(enabled: Boolean) {
-        if (enabled && !permissionManager.isGranted(Manifest.permission.RECORD_AUDIO)) {
-            _uiState.update {
-                it.copy(lastSummary = "Grant Microphone permission to enable background 'Hey Control' listening.")
-            }
-            onRequestMicPermission?.invoke()
+    fun toggleReadyShortcut(enabled: Boolean) {
+        if (enabled && android.os.Build.VERSION.SDK_INT >= 33 &&
+            !permissionManager.isGranted(Manifest.permission.POST_NOTIFICATIONS)) {
+            _uiState.update { it.copy(lastSummary = "Allow notifications to enable the Speak shortcut.") }
             return
         }
-        _uiState.update { it.copy(backgroundListeningActive = enabled, wakeWordActive = enabled) }
-        onToggleBackgroundService?.invoke(enabled)
+        _uiState.update { it.copy(readyShortcutActive = enabled) }
+        onToggleReadyShortcut?.invoke(enabled)
         if (enabled) {
-            wakeWordEngine.start()
-            _uiState.update { it.copy(lastSummary = "Background 'Hey Control' listening active across all apps.") }
+            _uiState.update { it.copy(lastSummary = "Ready shortcut active. Tap its notification to speak from any app.") }
         } else {
             wakeWordEngine.stop()
-            _uiState.update { it.copy(lastSummary = "Background listening paused.") }
+            _uiState.update { it.copy(lastSummary = "Ready shortcut turned off.") }
         }
     }
 
-    fun toggleContinuousListening(enabled: Boolean) {
-        _uiState.update { it.copy(continuousListening = enabled) }
-    }
-
-    fun toggleWakeWord(enabled: Boolean) {
-        toggleBackgroundListening(enabled)
-    }
-
-    fun setWakeWordSensitivity(value: Float) {
-        wakeWordEngine.detector.sensitivity = value
-        _uiState.update { it.copy(wakeWordSensitivity = value) }
-    }
-
-    fun setShortWakeWord(enabled: Boolean) {
-        wakeWordEngine.detector.shortWakeWordEnabled = enabled
-        _uiState.update { it.copy(shortWakeWordEnabled = enabled) }
+    /** Restore the persistent notification shortcut state after the app starts. */
+    fun restoreReadyShortcut() {
+        _uiState.update { it.copy(readyShortcutActive = true) }
     }
 
     fun setOfflineOnly(enabled: Boolean) {
@@ -472,6 +373,7 @@ class ControlController(
             securityEngine.resetEmergencyStop()
         } else {
             securityEngine.triggerEmergencyStop()
+            pendingConfirmation?.complete(false)
             voiceEngine.stop()
             speechRecognizer.stopListening()
             wakeWordEngine.stop()

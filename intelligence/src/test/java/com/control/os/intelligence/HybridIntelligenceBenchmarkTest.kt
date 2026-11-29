@@ -1,9 +1,16 @@
 package com.control.os.intelligence
 
 import com.control.os.core.CommandRoutingTier
+import com.control.os.core.ExecutionPlan
+import com.control.os.core.ExecutionStep
+import com.control.os.core.ExecutionStepStatus
+import com.control.os.core.LambdaControlTool
 import com.control.os.core.PerformanceMonitor
 import com.control.os.core.PermissionManager
 import com.control.os.core.SecurityEngine
+import com.control.os.core.ToolCategory
+import com.control.os.core.ToolMetadata
+import com.control.os.core.ToolResult
 import com.control.os.memory.MemoryEngine
 import com.control.os.tools.ControlToolCatalog
 import com.control.os.tools.UniversalToolRegistry
@@ -14,6 +21,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HybridIntelligenceBenchmarkTest {
+
+    @Test
+    fun offlineModeNeverCallsRemotePlanner() = runTest {
+        val registry = UniversalToolRegistry()
+        var remoteCalls = 0
+        val remote = object : CloudReasoningProvider {
+            override suspend fun planComplexCommand(command: String, contextSummary: String): ExecutionPlan? {
+                remoteCalls++
+                return null
+            }
+        }
+        val router = HybridIntentRouter(registry, null, null, PerformanceMonitor(), cloudFallback = remote)
+        router.route("unrecognized command", offlineOnly = true)
+        assertEquals(0, remoteCalls)
+    }
+
+    @Test
+    fun failedAppLaunchSkipsDependentScreenActions() = runTest {
+        val registry = UniversalToolRegistry()
+        var tapped = false
+        registry.register(LambdaControlTool(ToolMetadata("test.launch", "Launch", "Launch a test app", ToolCategory.APPLICATION_AUTOMATION)) {
+            ToolResult.fail("App not installed")
+        })
+        registry.register(LambdaControlTool(ToolMetadata("test.tap", "Tap", "Tap a test control", ToolCategory.APPLICATION_AUTOMATION)) {
+            tapped = true
+            ToolResult.ok("Tapped")
+        })
+        val launch = ExecutionStep(toolId = "test.launch", toolName = "Launch")
+        val tap = ExecutionStep(toolId = "test.tap", toolName = "Tap", dependsOn = listOf(launch.id))
+        val executor = ParallelExecutionEngine(null, registry, SecurityEngine(), null, PerformanceMonitor())
+        val report = executor.executePlan(ExecutionPlan(rawCommand = "test", routingTier = CommandRoutingTier.TIER_2_CONTEXTUAL_PLANNER, steps = listOf(launch, tap)))
+        assertFalse(report.allSucceeded)
+        assertFalse(tapped)
+        assertEquals(ExecutionStepStatus.SKIPPED, report.completedSteps[1].status)
+    }
 
     private fun setup(): Triple<HybridIntentRouter, ParallelExecutionEngine, PerformanceMonitor> {
         val perf = PerformanceMonitor()
@@ -55,7 +97,20 @@ class HybridIntelligenceBenchmarkTest {
         assertTrue(multiUiPlan.steps[1].dependsOn.isNotEmpty())
         assertEquals("ui.action.input_text", multiUiPlan.steps[2].toolId)
         assertTrue(multiUiPlan.steps[2].dependsOn.isNotEmpty())
+        val settingsPlan = router.route("open settings and tap search and write battery")
+        assertEquals(3, settingsPlan.steps.size)
+        assertEquals("device.settings.main", settingsPlan.steps[0].toolId)
+        assertEquals(listOf(settingsPlan.steps[0].id), settingsPlan.steps[1].dependsOn)
+        assertEquals(listOf(settingsPlan.steps[1].id), settingsPlan.steps[2].dependsOn)
         assertEquals("ui.action.input_text", router.route("write hello world").steps.first().toolId)
+        assertEquals("ui.action.input_text", router.route("write battery").steps.first().toolId)
+        assertEquals("ui.action.click_text", router.route("tap battery").steps.first().toolId)
+        assertEquals("ui.action.submit_input", router.route("press enter").steps.first().toolId)
+        assertEquals("web.search.google", router.route("search battery").steps.first().toolId)
+        assertEquals("app.youtube.search", router.route("search bluetooth on youtube").steps.first().toolId)
+        val spokenMath = router.route("calculate two plus two")
+        assertEquals("prod.math.evaluate", spokenMath.steps.first().toolId)
+        assertEquals("2+2", spokenMath.steps.first().args["expression"])
         assertEquals("ui.action.scroll_down", router.route("scroll down").steps.first().toolId)
         assertEquals("ui.global.back", router.route("go back").steps.first().toolId)
         assertEquals("app.launch", router.route("open insta").steps.first().toolId)

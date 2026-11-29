@@ -16,7 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.control.os.services.ControlForegroundService
+import com.control.os.services.ControlReadyNotification
 import com.control.os.ui.ControlMainScreen
 
 class MainActivity : ComponentActivity() {
@@ -45,8 +45,7 @@ class MainActivity : ComponentActivity() {
         if (!spoken.isNullOrBlank()) {
             ControlApplication.instance.controller.submitCommand(
                 raw = spoken,
-                speakResponse = true,
-                openFollowUpAfter = true
+                speakResponse = true
             )
         }
     }
@@ -68,13 +67,13 @@ class MainActivity : ComponentActivity() {
                 pendingStartListeningAfterMicGrant = true
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
-            toggleBackgroundService = { enabled ->
+            toggleReadyShortcut = { enabled ->
                 getSharedPreferences("control_bg_prefs", Context.MODE_PRIVATE)
-                    .edit().putBoolean("bg_listening_enabled", enabled).apply()
+                    .edit().putBoolean("ready_shortcut_enabled", enabled).apply()
                 if (enabled) {
-                    ControlForegroundService.start(this)
+                    if (!ControlReadyNotification.show(this)) controller.toggleReadyShortcut(false)
                 } else {
-                    ControlForegroundService.stop(this)
+                    ControlReadyNotification.hide(this)
                 }
             },
             launchVoiceOverlay = {
@@ -92,6 +91,11 @@ class MainActivity : ComponentActivity() {
                 runCatching { systemSpeechLauncher.launch(speechIntent) }
             }
         )
+
+        if (getSharedPreferences("control_bg_prefs", Context.MODE_PRIVATE)
+                .getBoolean("ready_shortcut_enabled", false)) {
+            if (ControlReadyNotification.show(this)) controller.restoreReadyShortcut()
+        }
 
         handleIncomingIntent(intent)
 
@@ -193,7 +197,12 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 getSystemService(VIBRATOR_SERVICE) as? Vibrator
             }
-            vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+            } else {
+                VibrationEffect.createOneShot(30L, VibrationEffect.DEFAULT_AMPLITUDE)
+            }
+            vibrator?.vibrate(effect)
         }
     }
 }

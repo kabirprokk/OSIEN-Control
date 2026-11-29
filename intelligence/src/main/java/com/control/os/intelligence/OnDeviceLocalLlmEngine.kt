@@ -142,13 +142,12 @@ class OnDeviceLocalLlmEngine(
 
         // Chain app launches sequentially before UI actions
         val chained = mutableListOf<ExecutionStep>()
-        var lastUiOrAppId: String? = null
+        var previousStepId: String? = null
         for (s in steps) {
-            val isApp = s.toolId == "app.launch" || s.toolId.endsWith(".open")
             val isUi = s.toolId.startsWith("ui.") || s.toolId.startsWith("agent.os.")
-            val next = if (isUi && lastUiOrAppId != null) s.copy(dependsOn = listOf(lastUiOrAppId!!)) else s
+            val next = if (isUi && previousStepId != null) s.copy(dependsOn = listOf(previousStepId)) else s
             chained += next
-            if (isApp || isUi) lastUiOrAppId = next.id
+            previousStepId = next.id
         }
 
         return ExecutionPlan(

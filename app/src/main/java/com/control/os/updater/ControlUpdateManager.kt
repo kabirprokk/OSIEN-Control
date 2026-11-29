@@ -77,11 +77,9 @@ class ControlUpdateManager(private val context: Context) {
                     val apkUrl = json.optString("apkUrl", "")
                     val changelog = json.optString("changelog", "New CONTROL build ready to install.")
 
-                    val lastInstalledSha = prefs.getString("last_installed_sha", "").orEmpty()
                     val hasNewerCode = remoteCode > BuildConfig.VERSION_CODE
-                    val hasNewerBuildHash = remoteSha.isNotBlank() && remoteSha != lastInstalledSha
 
-                    if ((hasNewerCode || hasNewerBuildHash) && apkUrl.isNotBlank()) {
+                    if (hasNewerCode && apkUrl.isNotBlank()) {
                         _state.update {
                             it.copy(
                                 updateAvailable = true,
@@ -162,9 +160,20 @@ class ControlUpdateManager(private val context: Context) {
                     }
                 }
 
-                // Remember hash so once installed, banner clears cleanly until the next build
                 if (current.apkSha256.isNotBlank()) {
-                    prefs.edit().putString("last_installed_sha", current.apkSha256).apply()
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    apkFile.inputStream().use { input ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    check(actualSha.equals(current.apkSha256, ignoreCase = true)) {
+                        "Downloaded APK did not match the published SHA-256 checksum."
+                    }
                 }
 
                 _state.update { it.copy(isDownloading = false, downloadProgress = 1f, statusMessage = "Launching Android installer…") }

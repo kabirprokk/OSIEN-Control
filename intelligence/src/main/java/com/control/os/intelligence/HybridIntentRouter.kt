@@ -100,15 +100,14 @@ class HybridIntentRouter(
                 // Smart dependency chaining: if an app launch is followed by UI tap/type/scroll actions,
                 // chain them sequentially so the app finishes opening before CONTROL taps or types!
                 val chained = mutableListOf<ExecutionStep>()
-                var lastAppOrUiId: String? = null
+                var previousStepId: String? = null
                 for (st in rawSteps) {
-                    val isAppOpen = st.toolId == "app.launch" || st.toolId.endsWith(".open")
                     val isUiAction = st.toolId.startsWith("ui.") || st.toolId.startsWith("agent.os.")
-                    val nextStep = if (isUiAction && lastAppOrUiId != null) {
-                        st.copy(dependsOn = listOf(lastAppOrUiId!!))
+                    val nextStep = if (isUiAction && previousStepId != null) {
+                        st.copy(dependsOn = listOf(previousStepId))
                     } else st
                     chained += nextStep
-                    if (isAppOpen || isUiAction) lastAppOrUiId = nextStep.id
+                    previousStepId = nextStep.id
                 }
                 if (chained.isNotEmpty()) {
                     ExecutionPlan(
@@ -135,8 +134,8 @@ class HybridIntentRouter(
             }
         }
 
-        // Local On-Device MediaPipe LLM Brain (works 100% offline — even when offlineOnly=true!)
-        val finalPlan = if (builtPlan.confidence < 0.70f && cloudFallback != null) {
+        // Remote reasoning is optional and must never run in offline mode.
+        val finalPlan = if (!offlineOnly && builtPlan.confidence < 0.70f && cloudFallback != null) {
             cloudFallback.planComplexCommand(cleaned, contextEngine?.summarizeContext().orEmpty())
                 ?: builtPlan
         } else {
@@ -189,6 +188,45 @@ class HybridIntentRouter(
         // Emergency stop
         if (lower in setOf("emergency stop", "stop everything", "halt", "abort all")) {
             return step("intel.security.emergency_stop")
+        }
+        if (lower in setOf("press enter", "hit enter", "submit input", "press search", "hit search")) {
+            return step("ui.action.submit_input")
+        }
+
+        // Explicit screen verbs take precedence over words inside the text being typed or tapped.
+        rxClickRef.find(clause)?.let { m ->
+            return step("agent.os.click_ref", mapOf("ref" to m.groupValues[1]))
+        }
+        rxFillRef.find(clause)?.let { m ->
+            return step("agent.os.fill_ref", mapOf("ref" to m.groupValues[1], "text" to m.groupValues[2].trim()))
+        }
+        rxTypeUi.find(clause)?.let { m ->
+            return step("ui.action.input_text", mapOf("text" to m.groupValues[1].trim()))
+        }
+        if (lower !in setOf("press back", "press home", "press recent apps")) {
+            rxClickUi.find(clause)?.let { m ->
+                return step("ui.action.click_text", mapOf("text" to m.groupValues[1].trim()))
+            }
+        }
+        Regex("^(?:search|play|watch)\\s+(.+?)\\s+(?:on|in)\\s+youtube$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.youtube.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:play|search)\\s+(.+?)\\s+(?:on|in)\\s+spotify$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.spotify.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:search|buy|find)\\s+(.+?)\\s+(?:on|in)\\s+amazon$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.amazon.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        Regex("^(?:search|buy|find)\\s+(.+?)\\s+(?:on|in)\\s+flipkart$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            return step("app.flipkart.search", mapOf("query" to m.groupValues[1].trim()))
+        }
+        if (rxWebSearch.matches(clause) && !Regex("(?i)\\s+(?:on|in)\\s+(?:youtube|spotify|amazon|flipkart)$").containsMatchIn(clause)) {
+            return contextualSearchStep(rxWebSearch.find(clause)!!.groupValues[1].trim())
+        }
+        Regex("^(?:calculate|compute|what is|what's)\\s+(.+)$", RegexOption.IGNORE_CASE).find(clause)?.let { m ->
+            spokenMathExpression(m.groupValues[1])?.let { expression ->
+                return step("prod.math.evaluate", mapOf("expression" to expression))
+            }
         }
 
         // Flashlight
@@ -399,22 +437,55 @@ class HybridIntentRouter(
 
         // Context-Aware Smart Search (searches INSIDE the active foreground app if one is open, or Google if on home/CONTROL)
         rxWebSearch.find(clause)?.let { m ->
-            val q = m.groupValues[1].trim()
-            val fg = com.control.os.context.ScreenIntelligenceBridge.screenState.value.foregroundPackage.lowercase()
-            return when {
-                fg.contains("youtube") -> step("app.youtube.search", mapOf("query" to q))
-                fg.contains("spotify") -> step("app.spotify.search", mapOf("query" to q))
-                fg.contains("maps") -> step("app.maps.search", mapOf("query" to q))
-                fg.contains("vending") -> step("app.playstore.open", mapOf("query" to q))
-                fg.contains("amazon") -> step("app.amazon.search", mapOf("query" to q))
-                fg.contains("flipkart") -> step("app.flipkart.search", mapOf("query" to q))
-                fg.isNotBlank() && !fg.contains("com.control.os") && !fg.contains("launcher") && !fg.contains("nexuslauncher") && !fg.contains("home") ->
-                    step("ui.action.in_app_search", mapOf("query" to q))
-                else -> step("web.search.google", mapOf("query" to q))
-            }
+            return contextualSearchStep(m.groupValues[1].trim())
         }
 
         return null
+    }
+
+    private fun contextualSearchStep(query: String): ExecutionStep {
+        val fg = com.control.os.context.ScreenIntelligenceBridge.screenState.value.foregroundPackage.lowercase()
+        return when {
+            fg.contains("youtube") -> step("app.youtube.search", mapOf("query" to query))
+            fg.contains("spotify") -> step("app.spotify.search", mapOf("query" to query))
+            fg.contains("maps") -> step("app.maps.search", mapOf("query" to query))
+            fg.contains("vending") -> step("app.playstore.open", mapOf("query" to query))
+            fg.contains("amazon") -> step("app.amazon.search", mapOf("query" to query))
+            fg.contains("flipkart") -> step("app.flipkart.search", mapOf("query" to query))
+            fg.isNotBlank() && !fg.contains("com.control.os") && !fg.contains("launcher") && !fg.contains("nexuslauncher") && !fg.contains("home") ->
+                step("ui.action.in_app_search", mapOf("query" to query))
+            else -> step("web.search.google", mapOf("query" to query))
+        }
+    }
+
+    private fun spokenMathExpression(spoken: String): String? {
+        var expression = spoken.lowercase().trim().removeSuffix("?")
+        val units = listOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+        for ((tensWord, tensValue) in listOf("twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50, "sixty" to 60, "seventy" to 70, "eighty" to 80, "ninety" to 90)) {
+            for ((index, unit) in units.withIndex()) {
+                expression = expression.replace(Regex("\\b$tensWord[ -]+$unit\\b"), (tensValue + index + 1).toString())
+            }
+        }
+        val numberWords = listOf(
+            "ninety" to "90", "eighty" to "80", "seventy" to "70", "sixty" to "60",
+            "fifty" to "50", "forty" to "40", "thirty" to "30", "twenty" to "20",
+            "nineteen" to "19", "eighteen" to "18", "seventeen" to "17",
+            "sixteen" to "16", "fifteen" to "15", "fourteen" to "14", "thirteen" to "13",
+            "twelve" to "12", "eleven" to "11", "ten" to "10", "nine" to "9",
+            "eight" to "8", "seven" to "7", "six" to "6", "five" to "5",
+            "four" to "4", "three" to "3", "two" to "2", "one" to "1", "zero" to "0"
+        )
+        for ((word, digit) in numberWords) {
+            expression = expression.replace(Regex("\\b$word\\b"), digit)
+        }
+        expression = expression
+            .replace(Regex("\\b(?:plus|add)\\b"), "+")
+            .replace(Regex("\\b(?:minus|subtract)\\b"), "-")
+            .replace(Regex("\\b(?:times|multiplied by|multiply by)\\b"), "*")
+            .replace(Regex("\\b(?:divided by|divide by|over)\\b"), "/")
+            .replace(Regex("\\bsquare root of\\s+(\\d+)\\b"), "sqrt($1)")
+            .replace(Regex("\\s+"), "")
+        return expression.takeIf { it.isNotBlank() && it.matches(Regex("[0-9+*/^%.()\\-sqrt]+")) }
     }
 
     private fun fallbackSemanticPlan(rawCommand: String, cleaned: String): ExecutionPlan {

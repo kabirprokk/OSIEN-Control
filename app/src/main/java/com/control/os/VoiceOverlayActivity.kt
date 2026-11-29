@@ -1,9 +1,12 @@
 package com.control.os
 
+import android.Manifest
 import android.os.Bundle
+import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.control.os.core.AssistantState
 import com.control.os.ui.ControlController
+import com.control.os.ui.ControlConfirmationDialog
 import com.control.os.ui.ControlGlassTheme
 import com.control.os.ui.ControlOrb
 import com.control.os.ui.GlassChip
@@ -41,11 +45,18 @@ import com.control.os.ui.VoiceWaveform
 /**
  * Gemini-style Translucent Frosted-Glass Voice Overlay Activity.
  * Pops smoothly over ANY running Android app (or lock screen) when triggered by:
- * - Background "Hey Control" wake word
+ * - Persistent Speak notification
  * - Power/Side button long-press or corner swipe (Default Digital Assistant)
  * - Quick Settings Tile / Floating Orb / Home Screen Widget
  */
 class VoiceOverlayActivity : ComponentActivity() {
+    private val microphonePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val controller = ControlApplication.instance.controller
+        controller.refreshDiagnostics()
+        if (granted) controller.startDirectVoiceCommand()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,16 +67,33 @@ class VoiceOverlayActivity : ComponentActivity() {
         )
 
         val controller = ControlApplication.instance.controller
-        val autoListen = intent?.getBooleanExtra("auto_listen", true) ?: true
-        if (autoListen && !controller.uiState.value.isListening) {
-            controller.startDirectVoiceCommand()
-        }
+        startListeningIfRequested(intent)
 
         setContent {
             VoiceOverlaySheet(
                 controller = controller,
-                onDismiss = { finish() }
+                onDismiss = {
+                    controller.stopVoiceInput()
+                    finish()
+                }
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        startListeningIfRequested(intent)
+    }
+
+    private fun startListeningIfRequested(intent: Intent?) {
+        val controller = ControlApplication.instance.controller
+        if (intent?.getBooleanExtra("auto_listen", true) != false && !controller.uiState.value.isListening) {
+            if (controller.permissionManager.isGranted(Manifest.permission.RECORD_AUDIO)) {
+                controller.startDirectVoiceCommand()
+            } else {
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 }
@@ -113,11 +141,7 @@ private fun VoiceOverlaySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (state.followUpRemainingSeconds > 0) {
-                                "CONTROL  •  SCREEN ACTIVE (${state.followUpRemainingSeconds}s)"
-                            } else {
-                                "CONTROL  •  ${state.assistantState.name}"
-                            },
+                            text = "CONTROL  •  ${state.assistantState.name}",
                             color = GlassPalette.SilverSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -164,5 +188,6 @@ private fun VoiceOverlaySheet(
                 }
             }
         }
+        ControlConfirmationDialog(controller, state)
     }
 }

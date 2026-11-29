@@ -320,20 +320,23 @@ object AppAutomationToolPack {
                 }
                 target.contains("tab") -> {
                     val ok = delegate?.clickByText("Close tab") == true || delegate?.clickByText("Close") == true || delegate?.performGlobal("back") == true
-                    ToolResult.ok(if (ok) "Closed tab." else "Navigated back.")
+                    if (ok) ToolResult.ok("Closed tab or navigated back.")
+                    else ToolResult.fail("Could not close the current tab.", "ELEMENT_NOT_FOUND")
                 }
                 target.contains("ad") || target.contains("skip") -> {
                     val ok = delegate?.clickByText("Skip Ad") == true ||
                         delegate?.clickByText("Skip Ads") == true ||
                         delegate?.clickByText("Skip") == true ||
                         delegate?.clickByText("Close") == true
-                    ToolResult.ok(if (ok) "Skipped/closed ad." else "No skip button found on screen.")
+                    if (ok) ToolResult.ok("Skipped/closed ad.")
+                    else ToolResult.fail("No skip button found on screen.", "ELEMENT_NOT_FOUND")
                 }
                 target.contains("all app") || target.contains("recent") || target.contains("everything") -> {
                     delegate?.performGlobal("recents")
                     kotlinx.coroutines.delay(550L)
                     val cleared = delegate?.clickByText("Clear all") == true || delegate?.clickByText("Close all") == true
-                    ToolResult.ok(if (cleared) "Closed all recent apps." else "Opened recent apps.", spoken = "Closed recent apps.")
+                    if (cleared) ToolResult.ok("Closed all recent apps.")
+                    else ToolResult.fail("Opened recent apps, but could not find Clear all.", "ELEMENT_NOT_FOUND")
                 }
                 target.contains("popup") || target.contains("dialog") || target.contains("alert") || target.contains("menu") -> {
                     val ok = delegate?.clickByText("Close") == true ||
@@ -342,20 +345,21 @@ object AppAutomationToolPack {
                         delegate?.clickByText("Not now") == true ||
                         delegate?.clickByText("Got it") == true ||
                         delegate?.performGlobal("back") == true
-                    ToolResult.ok(if (ok) "Dismissed popup." else "Popup closed.")
+                    if (ok) ToolResult.ok("Dismissed popup.")
+                    else ToolResult.fail("Could not dismiss the popup.", "ELEMENT_NOT_FOUND")
                 }
                 target.contains("notification") || target.contains("shade") -> {
-                    delegate?.performGlobal("dismiss_notification_shade")
-                    ToolResult.ok("Closed notification shade.")
+                    if (delegate?.performGlobal("dismiss_notification_shade") == true) ToolResult.ok("Closed notification shade.")
+                    else ToolResult.fail("Could not close notification shade.", "ACCESSIBILITY_REQUIRED")
                 }
                 else -> {
                     // Close current app / specific app -> try clicking close button or go Home
                     val closed = delegate?.performGlobal("home") == true
                     if (closed) {
-                        ToolResult.ok("Closed $target and returned to Home screen.", spoken = "Closed.")
+                        ToolResult.ok("Returned to Home screen from $target.", spoken = "Home screen opened.")
                     } else {
                         val homeIntent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_HOME) }
-                        AndroidIntentHelpers.launchIntent(ctx.appContext, homeIntent, "Closed $target.", false)
+                        AndroidIntentHelpers.launchIntent(ctx.appContext, homeIntent, "Returned to Home screen from $target.", false)
                     }
                 }
             }
@@ -380,10 +384,11 @@ object AppAutomationToolPack {
             // 1. Tap Search icon/bar if no editable field is already focused
             delegate.clickByText("search")
             kotlinx.coroutines.delay(450L)
-            // 2. Type query & auto-submit via IME_ENTER
+            // 2. Type and submit only for an explicit search command.
             val typed = delegate.inputText(q, "search")
             if (typed) {
-                ToolResult.ok("Searched '$q' in current app.", spoken = "Searching for $q.")
+                if (delegate.submitInput()) ToolResult.ok("Searched '$q' in current app.", spoken = "Searching for $q.")
+                else ToolResult.ok("Entered '$q' in the current app. Press Enter to submit.")
             } else {
                 AndroidIntentHelpers.openUrl(ctx.appContext, "https://www.google.com/search?q=${urlEnc(q)}", "Searched '$q'.", false)
             }
@@ -484,6 +489,22 @@ object AppAutomationToolPack {
             if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Typed '$text'.")
             val ok = ScreenIntelligenceBridge.accessibilityDelegate?.inputText(text, hint) == true
             if (ok) ToolResult.ok("Entered text into field.") else ToolResult.fail("No editable text field found on screen.")
+        }
+
+        tools += LambdaControlTool(
+            ToolMetadata(
+                id = "ui.action.submit_input",
+                name = "Press Keyboard Enter",
+                description = "Submits the currently focused input field when explicitly requested.",
+                category = ToolCategory.APPLICATION_AUTOMATION,
+                requiredPermissions = listOf("SPECIAL:ACCESSIBILITY_SERVICE"),
+                availability = ToolAvailability.PERMISSION_DEPENDENT,
+                keywords = listOf("press enter", "submit input", "keyboard search")
+            )
+        ) { ctx ->
+            if (ctx.dryRun) return@LambdaControlTool ToolResult.ok("Pressed Enter.")
+            val ok = ScreenIntelligenceBridge.accessibilityDelegate?.submitInput() == true
+            if (ok) ToolResult.ok("Pressed Enter.") else ToolResult.fail("No focused input field supports Enter.", "INPUT_NOT_FOCUSED")
         }
 
         for (dir in listOf("down", "up", "left", "right")) {

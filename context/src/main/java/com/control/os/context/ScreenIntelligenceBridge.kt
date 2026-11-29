@@ -11,6 +11,7 @@ interface AccessibilityActionDelegate {
     fun fillByRef(ref: String, text: String): Boolean
     fun tapCoordinates(x: Int, y: Int): Boolean
     fun inputText(text: String, targetHint: String?): Boolean
+    fun submitInput(): Boolean
     fun scroll(direction: String): Boolean
     fun performGlobal(actionName: String): Boolean
     fun refreshScreen(): ScreenSnapshot

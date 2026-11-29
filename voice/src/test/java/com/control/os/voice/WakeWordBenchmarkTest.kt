@@ -20,6 +20,16 @@ class WakeWordBenchmarkTest {
     }
 
     @Test
+    fun acousticGateHandsOffNearSpeechOnset() {
+        val detector = AcousticWakeWordDetector()
+        val quiet = ShortArray(320)
+        repeat(10) { assertEquals(null, detector.processFrame(quiet, quiet.size).triggeredPhrase) }
+        val speech = ShortArray(320) { i -> (sin(2.0 * PI * 440.0 * i / 16000.0) * 6500).toInt().toShort() }
+        repeat(3) { assertEquals(null, detector.processFrame(speech, speech.size).triggeredPhrase) }
+        assertEquals("Speech candidate", detector.processFrame(speech, speech.size).triggeredPhrase)
+    }
+
+    @Test
     fun benchmarkWakeWordFrameProcessingLatency() {
         val perf = PerformanceMonitor()
         val detector = AcousticWakeWordDetector(sensitivity = 0.65f, shortWakeWordEnabled = true)

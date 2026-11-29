@@ -7,6 +7,7 @@ import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +41,7 @@ enum class VoiceProvider(val displayName: String) {
  * - Instant barge-in interruption support
  */
 class ControlVoiceEngine(private val context: Context?) {
+    private companion object { const val TAG = "ControlVoiceEngine" }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
@@ -49,6 +51,7 @@ class ControlVoiceEngine(private val context: Context?) {
 
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
+    @Volatile private var pendingLocalText: String? = null
 
     @Volatile var activeProvider: VoiceProvider = VoiceProvider.LOCAL_NEURAL_MALE
     @Volatile var apiKey: String = ""
@@ -72,6 +75,13 @@ class ControlVoiceEngine(private val context: Context?) {
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
                 configureDeepMaleVoice()
+                pendingLocalText?.let { pending ->
+                    pendingLocalText = null
+                    speakLocal(pending)
+                }
+            } else {
+                pendingLocalText = null
+                _isSpeaking.value = false
             }
         }
     }
@@ -115,6 +125,7 @@ class ControlVoiceEngine(private val context: Context?) {
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
+                Log.e(TAG, "TTS utterance failed")
                 _isSpeaking.value = false
                 _speechAmplitude.value = 0f
             }
@@ -125,6 +136,7 @@ class ControlVoiceEngine(private val context: Context?) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         stop()
+        _isSpeaking.value = true
 
         val cacheKey = "${activeProvider.name}:${clean.lowercase()}"
         pcmPhraseCache[cacheKey]?.let { cachedPcm ->
@@ -143,11 +155,14 @@ class ControlVoiceEngine(private val context: Context?) {
     }
 
     private fun speakLocal(text: String) {
-        val engine = tts ?: return
-        if (!ttsReady) return
+        val engine = tts ?: run { _isSpeaking.value = false; return }
+        if (!ttsReady) { pendingLocalText = text; return }
         engine.setPitch(voicePitch)
         engine.setSpeechRate(voiceRate)
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        if (result == TextToSpeech.ERROR) {
+            _isSpeaking.value = false
+        }
     }
 
     /**
@@ -210,16 +225,20 @@ class ControlVoiceEngine(private val context: Context?) {
         activeTrack = track
         _isSpeaking.value = true
         _speechAmplitude.value = 0.72f
-        track.play()
-        track.write(pcmBytes, 0, pcmBytes.size)
-        track.stop()
-        track.release()
-        activeTrack = null
-        _isSpeaking.value = false
-        _speechAmplitude.value = 0f
+        try {
+            track.play()
+            track.write(pcmBytes, 0, pcmBytes.size)
+        } finally {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+            activeTrack = null
+            _isSpeaking.value = false
+            _speechAmplitude.value = 0f
+        }
     }
 
     fun stop() {
+        pendingLocalText = null
         runCatching { tts?.stop() }
         runCatching { activeTrack?.stop(); activeTrack?.release() }
         activeTrack = null

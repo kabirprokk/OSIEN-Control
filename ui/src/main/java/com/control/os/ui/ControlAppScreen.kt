@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -49,10 +50,12 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,9 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.control.os.core.AssistantState
+import com.control.os.core.ControlTool
 import com.control.os.core.ExecutionStepStatus
 import com.control.os.core.ToolCategory
-import com.control.os.voice.VoiceProvider
 
 @Composable
 fun ControlMainScreen(
@@ -183,7 +186,34 @@ fun ControlMainScreen(
                 })
             }
         }
+        ControlConfirmationDialog(controller, state)
     }
+}
+
+@Composable
+fun ControlConfirmationDialog(controller: ControlController, state: ControlUiState) {
+    val step = state.pendingConfirmationStep ?: return
+    AlertDialog(
+        onDismissRequest = { controller.resolveConfirmation(false) },
+        title = { Text("Confirm ${step.toolName}") },
+        text = {
+            Text(
+                buildString {
+                    append("This action needs your approval.")
+                    if (step.args.isNotEmpty()) {
+                        append("\n\n")
+                        append(step.args.entries.joinToString("\n") { "${it.key}: ${it.value}" })
+                    }
+                }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { controller.resolveConfirmation(true) }) { Text("Approve") }
+        },
+        dismissButton = {
+            TextButton(onClick = { controller.resolveConfirmation(false) }) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -229,7 +259,7 @@ private fun CommandCenterTab(
         modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Quick Floating Companion Orb, Background Listening & Active Session Bar
+        // Quick voice entry points available throughout Android.
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
@@ -240,17 +270,14 @@ private fun CommandCenterTab(
                 onClick = onLaunchFloatingCompanion
             )
             GlassChip(
-                label = if (state.backgroundListeningActive) "BG 'Hey Control': ON" else "BG 'Hey Control'",
-                selected = state.backgroundListeningActive,
-                onClick = { controller.toggleBackgroundListening(!state.backgroundListeningActive) }
+                label = if (state.readyShortcutActive) "Speak Shortcut: ON" else "Speak Shortcut",
+                selected = state.readyShortcutActive,
+                onClick = { controller.toggleReadyShortcut(!state.readyShortcutActive) }
             )
             GlassChip(
-                label = if (state.followUpRemainingSeconds > 0) "Active (${state.followUpRemainingSeconds}s)" else "Default Assistant",
-                selected = state.followUpRemainingSeconds > 0,
-                onClick = {
-                    if (state.followUpRemainingSeconds > 0) controller.endFollowUpWindow()
-                    else onOpenDefaultAssistantSettings()
-                }
+                label = "Default Assistant",
+                selected = false,
+                onClick = onOpenDefaultAssistantSettings
             )
         }
 
@@ -401,6 +428,8 @@ private fun CommandCenterTab(
 private fun ToolExplorerTab(controller: ControlController, totalCount: Int) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
+    var selectedTool by remember { mutableStateOf<ControlTool?>(null) }
+    val toolArgs = remember { mutableStateMapOf<String, String>() }
     val results = remember(query, selectedCategory) { controller.searchTools(query, selectedCategory) }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -448,12 +477,49 @@ private fun ToolExplorerTab(controller: ControlController, totalCount: Int) {
                                 fontSize = 10.sp
                             )
                         }
-                        IconButton(onClick = { controller.runToolDirectly(tool) }) {
+                        IconButton(onClick = {
+                            if (tool.metadata.parameters.isEmpty()) controller.runToolDirectly(tool)
+                            else {
+                                toolArgs.clear()
+                                tool.metadata.parameters.forEach { p -> toolArgs[p.name] = p.defaultValue.orEmpty() }
+                                selectedTool = tool
+                            }
+                        }) {
                             Icon(Icons.Default.PlayArrow, contentDescription = "Run", tint = GlassPalette.LuminousIce)
                         }
                     }
                 }
             }
+        }
+        selectedTool?.let { tool ->
+            AlertDialog(
+                onDismissRequest = { selectedTool = null },
+                title = { Text(tool.metadata.name) },
+                text = {
+                    Column {
+                        tool.metadata.parameters.forEach { parameter ->
+                            OutlinedTextField(
+                                value = toolArgs[parameter.name].orEmpty(),
+                                onValueChange = { toolArgs[parameter.name] = it },
+                                label = { Text(parameter.name + if (parameter.required) " *" else "") },
+                                supportingText = { Text(parameter.description) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = tool.metadata.parameters.all { !it.required || !toolArgs[it.name].isNullOrBlank() },
+                        onClick = {
+                            controller.runToolDirectly(tool, toolArgs.toMap())
+                            selectedTool = null
+                        }
+                    ) { Text("Run") }
+                },
+                dismissButton = { TextButton(onClick = { selectedTool = null }) { Text("Cancel") } }
+            )
         }
     }
 }
@@ -630,30 +696,15 @@ private fun MemoryAndSecurityTab(
         item {
             GlassPanel(modifier = Modifier.fillMaxWidth(), elevated = true) {
                 Column {
-                    Text("Background Wake Word & Voice Engine", color = GlassPalette.SilverPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Voice Shortcuts", color = GlassPalette.SilverPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Spacer(Modifier.height(8.dp))
-                    SettingToggleRow("Background 'Hey Control' Across All Apps", state.backgroundListeningActive) { controller.toggleBackgroundListening(it) }
-                    SettingToggleRow("Short Wake Word ('Control')", state.shortWakeWordEnabled) { controller.setShortWakeWord(it) }
-                    SettingToggleRow("Follow-Up Listening After Commands", state.continuousListening) { controller.toggleContinuousListening(it) }
+                    SettingToggleRow("Persistent Speak Notification", state.readyShortcutActive) { controller.toggleReadyShortcut(it) }
                     SettingToggleRow("Offline-Only Privacy Mode", state.offlineOnly) { controller.setOfflineOnly(it) }
                     Spacer(Modifier.height(4.dp))
                     GlassChip(label = "Set as Default Digital Assistant (Power Button / Swipe)", selected = true, onClick = onOpenDefaultAssistantSettings)
                     Spacer(Modifier.height(6.dp))
-                    Text("Wake Word Sensitivity: ${(state.wakeWordSensitivity * 100).toInt()}%", color = GlassPalette.SilverSecondary, fontSize = 12.sp)
-                    Slider(
-                        value = state.wakeWordSensitivity,
-                        onValueChange = { controller.setWakeWordSensitivity(it) },
-                        valueRange = 0.2f..0.95f,
-                        colors = SliderDefaults.colors(thumbColor = GlassPalette.LuminousIce, activeTrackColor = GlassPalette.LuminousIce)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        VoiceProvider.entries.forEach { vp ->
-                            GlassChip(label = vp.name.replace("_", " "), selected = state.voiceProvider == vp, onClick = { controller.setVoiceProvider(vp) })
-                        }
-                    }
+                    Text("Tap the floating orb, notification, Quick Settings tile, or assistant gesture to speak.", color = GlassPalette.SilverSecondary, fontSize = 12.sp)
+                    Text("Voice replies: On-device", color = GlassPalette.SilverSecondary, fontSize = 12.sp)
                 }
             }
         }

@@ -81,14 +81,32 @@ class ParallelExecutionEngine(
             }.awaitAll()
 
             val secondWave = mutableListOf<ExecutionStep>()
+            val completedById = firstWave.associateBy { it.id }.toMutableMap()
             for (step in dependent) {
+                val failedDependency = step.dependsOn.firstOrNull { dependencyId ->
+                    completedById[dependencyId]?.status != ExecutionStepStatus.SUCCEEDED
+                }
+                if (failedDependency != null) {
+                    val skipped = step.copy(
+                        status = ExecutionStepStatus.SKIPPED,
+                        result = ToolResult.fail(
+                            "Skipped ${step.toolName} because the previous action did not complete.",
+                            "DEPENDENCY_FAILED"
+                        )
+                    )
+                    secondWave += skipped
+                    completedById[step.id] = skipped
+                    continue
+                }
                 // Wait for app launch or previous UI transition to settle before tapping/typing on screen!
                 if (!dryRun) {
-                    val prevWasAppLaunch = independent.any { it.toolId == "app.launch" || it.toolId.endsWith(".open") } ||
-                        secondWave.lastOrNull()?.let { it.toolId == "app.launch" || it.toolId.endsWith(".open") } == true
+                    val prevWasAppLaunch = independent.any { it.toolId == "app.launch" || it.toolId.endsWith(".open") || it.toolId.startsWith("device.settings.") } ||
+                        secondWave.lastOrNull()?.let { it.toolId == "app.launch" || it.toolId.endsWith(".open") || it.toolId.startsWith("device.settings.") } == true
                     delay(if (prevWasAppLaunch) 1350L else 450L)
                 }
-                secondWave += executeSingleStep(plan.id, step, plan.rawCommand, offlineOnly, dryRun, isPreAuthorizedRoutine, confirmationCallback)
+                val completedStep = executeSingleStep(plan.id, step, plan.rawCommand, offlineOnly, dryRun, isPreAuthorizedRoutine, confirmationCallback)
+                secondWave += completedStep
+                completedById[step.id] = completedStep
             }
             firstWave + secondWave
         }

@@ -9,7 +9,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -23,6 +22,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.control.os.ControlApplication
 import com.control.os.R
 import com.control.os.VoiceOverlayActivity
@@ -41,6 +41,7 @@ class ControlTileService : TileService() {
         }
     }
 
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val intent = Intent(this, VoiceOverlayActivity::class.java).apply {
@@ -57,97 +58,51 @@ class ControlTileService : TileService() {
     }
 }
 
-/**
- * Always-Ready Background Microphone Foreground Service for "Hey Control" wake-word detection.
- * Keeps the local acoustic VAD/wake-word engine active while you are in ANY other app.
- */
-class ControlForegroundService : Service() {
+/** One-tap voice entry from the notification shade without an always-open microphone. */
+object ControlReadyNotification {
+    const val CHANNEL_ID = "control_voice_shortcut"
+    private const val NOTIFICATION_ID = 1001
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            ControlApplication.instance.controller.toggleBackgroundListening(false)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        ensureChannel()
+    fun show(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "CONTROL Speak Shortcut", NotificationManager.IMPORTANCE_LOW)
+        )
         val speakIntent = PendingIntent.getActivity(
-            this, 10,
-            Intent(this, VoiceOverlayActivity::class.java).apply {
+            context, 10,
+            Intent(context, VoiceOverlayActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("auto_listen", true)
             },
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val stopIntent = PendingIntent.getService(
-            this, 11,
-            Intent(this, ControlForegroundService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("CONTROL Listening in Background")
-            .setContentText("Say \"Hey Control\" from any app, or tap to speak.")
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setContentTitle("CONTROL is ready")
+            .setContentText("Tap to speak from any app")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setContentIntent(speakIntent)
-            .addAction(android.R.drawable.ic_btn_speak_now, "Speak Now", speakIntent)
-            .addAction(android.R.drawable.ic_media_pause, "Pause", stopIntent)
+            .addAction(android.R.drawable.ic_btn_speak_now, "Speak now", speakIntent)
             .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(1001, notif)
-        }
-
-        // Start always-ready on-device wake-word listener inside the foreground microphone service
-        ControlApplication.instance.controller.wakeWordEngine.start()
-        return START_STICKY
+        return runCatching {
+            manager.notify(NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
     }
 
-    override fun onDestroy() {
-        runCatching { ControlApplication.instance.controller.wakeWordEngine.stop() }
-        super.onDestroy()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun ensureChannel() {
-        val nm = getSystemService(NotificationManager::class.java)
-        val ch = NotificationChannel(CHANNEL_ID, "CONTROL Background Voice", NotificationManager.IMPORTANCE_LOW)
-        nm.createNotificationChannel(ch)
-    }
-
-    companion object {
-        const val CHANNEL_ID = "control_always_ready"
-        const val ACTION_STOP = "com.control.os.ACTION_STOP_BG_LISTENING"
-
-        fun start(context: Context) {
-            val intent = Intent(context, ControlForegroundService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, ControlForegroundService::class.java))
-        }
+    fun hide(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 }
 
-/**
- * Restarts background "Hey Control" service after device reboot if user enabled it.
- */
+/** Restores the optional Speak shortcut after reboot. */
 class ControlBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
             val prefs = context.getSharedPreferences("control_bg_prefs", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("bg_listening_enabled", false)) {
-                runCatching { ControlForegroundService.start(context) }
+            if (prefs.getBoolean("ready_shortcut_enabled", false)) {
+                runCatching { ControlReadyNotification.show(context) }
             }
         }
     }
@@ -268,8 +223,8 @@ class ControlOverlayService : Service() {
                     else -> Color.argb(225, 220, 232, 255)
                 }
                 orbBg.setStroke((2.5f * density).toInt(), ringColor)
-                if (st.isListening || st.liveTranscript.isNotBlank() || st.followUpRemainingSeconds > 0) {
-                    val header = if (st.followUpRemainingSeconds > 0) "CONTROL (${st.followUpRemainingSeconds}s)" else "CONTROL • ${st.assistantState.name}"
+                if (st.isListening || st.liveTranscript.isNotBlank()) {
+                    val header = "CONTROL • ${st.assistantState.name}"
                     val body = st.liveTranscript.ifBlank { st.lastSummary }
                     showFloatingPill("$header\n$body")
                 }
