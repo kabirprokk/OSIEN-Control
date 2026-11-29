@@ -1,8 +1,8 @@
 {
-  "versionCode": 11,
-  "versionName": "2.0.0",
-  "sha256": "04bbdd867ad22144be22ab73082f32b0349a90c26ed0e28ce079d2bf1aeb78ec",
-  "sizeBytes": 19210458,
-  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v2.0.0/app-debug.apk",
-  "changelog": "CONTROL v2.0.0: Stopped phantom auto-mic loops on startup, fixed multi-step screen chaining ('open YouTube and tap search and write lofi'), context-aware in-app search, and auto IME-Enter submit."
+  "versionCode": 12,
+  "versionName": "2.0.1",
+  "sha256": "9b4fbc472ea5b87b4340a6d837d4da8422790c609790df23f04fdbbf96206588",
+  "sizeBytes": 19226878,
+  "apkUrl": "https://github.com/kabirprokk/OSIEN-Control/releases/download/v2.0.1/app-debug.apk",
+  "changelog": "CONTROL v2.0.1: Replaced unreliable background wake listening with a one-tap Speak shortcut, fixed spoken replies and repeated voice commands, improved multi-step screen actions and confirmations."
 }
